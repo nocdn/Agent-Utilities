@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1D5A98DB36AD96550642049C /* ContactBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08D42AC33147C17ACB46D4E /* ContactBook.swift */; };
 		392E0527A8C745F434D79B3E /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AB0C567E56A2DD30EE6C0F /* Connection.swift */; };
 		773B2F034750946A409A2666 /* Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFED4B7B016AAA46A062A4F0 /* Messages.swift */; };
 		C5544137874E48FBE9062C80 /* LocalSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0150F008EA619639B8396543 /* LocalSetup.swift */; };
@@ -31,6 +32,7 @@
 		BA0B455CB3D9644C512026BA /* ReadDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadDatabase.swift; sourceTree = "<group>"; };
 		C97ED82FFC5B8BB7D27EE544 /* NotesBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesBackup.swift; sourceTree = "<group>"; };
 		DE0BF90C28CAD967D7C92C7A /* Notes.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Notes.js; sourceTree = "<group>"; };
+		E08D42AC33147C17ACB46D4E /* ContactBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactBook.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -49,6 +51,7 @@
 				6DD73DF225BFE2201542DA80 /* App.swift */,
 				98BE33DCD2E4E4DE883512F1 /* Assets.xcassets */,
 				76AB0C567E56A2DD30EE6C0F /* Connection.swift */,
+				E08D42AC33147C17ACB46D4E /* ContactBook.swift */,
 				604AE8841B4D3E3927DD75AA /* Info.plist */,
 				0150F008EA619639B8396543 /* LocalSetup.swift */,
 				AFED4B7B016AAA46A062A4F0 /* Messages.swift */,
@@ -142,6 +145,7 @@
 			files = (
 				FBD52CF14759D3941A483C39 /* App.swift in Sources */,
 				392E0527A8C745F434D79B3E /* Connection.swift in Sources */,
+				1D5A98DB36AD96550642049C /* ContactBook.swift in Sources */,
 				C5544137874E48FBE9062C80 /* LocalSetup.swift in Sources */,
 				773B2F034750946A409A2666 /* Messages.swift in Sources */,
 				E7594CC2C9249D4180FCC97D /* Notes.swift in Sources */,
@@ -220,6 +224,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = AgentUtilities/AgentUtilities.entitlements;
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;
@@ -300,6 +305,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = AgentUtilities/AgentUtilities.entitlements;
 				CODE_SIGN_IDENTITY = "Developer ID Application";
 				CODE_SIGN_STYLE = Manual;

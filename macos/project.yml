@@ -13,10 +13,12 @@ targets:
         CFBundleDisplayName: Agent Utilities
         LSUIElement: true
         NSAppleEventsUsageDescription: Allow agents connected to your server to read and organize Apple Notes.
+        NSContactsUsageDescription: Agent Utilities shows your agents contact names instead of phone numbers in Messages results.
     entitlements:
       path: AgentUtilities/AgentUtilities.entitlements
       properties:
         com.apple.security.automation.apple-events: true
+        com.apple.security.personal-information.addressbook: true
     settings:
       base:
         PRODUCT_NAME: Agent Utilities
@@ -27,5 +29,6 @@ targets:
         CODE_SIGN_IDENTITY: "Developer ID Application"
         DEVELOPMENT_TEAM: 7CAU3XFRLQ
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"

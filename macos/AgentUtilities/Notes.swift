@@ -3,9 +3,15 @@ import OSAKit
 
 typealias Object = [String: Any]
 
+/// An error for the agent: `code` is one of the codes the server documents (permission_needed,
+/// feature_disabled, not_found, invalid, conflict, failed).
 struct AppFailure: LocalizedError {
   let message: String
-  init(_ message: String) { self.message = message }
+  let code: String
+  init(_ message: String, code: String = "failed") {
+    self.message = message
+    self.code = code
+  }
   var errorDescription: String? { message }
 }
 
@@ -13,6 +19,7 @@ enum Notes {
   static let commands = [
     "list_note_folders", "list_notes", "search_notes", "get_note", "create_note", "update_note",
     "move_note", "delete_note", "create_note_folder", "rename_note_folder", "delete_note_folder",
+    "show_note",
   ]
   static let writes = Set([
     "create_note", "update_note", "move_note", "delete_note", "create_note_folder",
@@ -38,7 +45,19 @@ enum Notes {
     var error: NSDictionary?
     let result = script.executeAndReturnError(&error)
     if let error {
-      throw AppFailure(error[OSAScriptErrorMessageKey] as? String ?? "Notes automation failed.")
+      let message = error[OSAScriptErrorMessageKey] as? String ?? "Notes automation failed."
+      let number = error[OSAScriptErrorNumberKey] as? Int
+      if number == -1743 || message.contains("Not authorized to send Apple events") {
+        throw AppFailure(
+          "Agent Utilities on the Mac isn't allowed to control Notes. Ask the user to allow it in System Settings → Privacy & Security → Automation.",
+          code: "permission_needed")
+      }
+      // Notes.js throws "code: message" for errors the agent should see as-is.
+      let pattern = #/^(?:Error: )?(not_found|invalid|conflict|unknown_command): ([\s\S]*)$/#
+      if let match = message.firstMatch(of: pattern) {
+        throw AppFailure(String(match.2), code: String(match.1))
+      }
+      throw AppFailure(message.replacingOccurrences(of: "Error: ", with: ""))
     }
     guard let data = result?.stringValue?.data(using: .utf8),
       let json = try JSONSerialization.jsonObject(with: data) as? Object

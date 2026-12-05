@@ -13,7 +13,8 @@ final class ReadDatabase {
     else {
       sqlite3_close(handle)
       throw AppFailure(
-        "Cannot open \(url.lastPathComponent). Check Full Disk Access for Agent Utilities.")
+        "Can't open \(url.lastPathComponent): Agent Utilities on the Mac needs Full Disk Access (System Settings → Privacy & Security).",
+        code: "permission_needed")
     }
     db = handle
     sqlite3_busy_timeout(db, 1500)
@@ -33,6 +34,26 @@ final class ReadDatabase {
           sqlite3_result_null(ctx)
         }
       }, nil, nil, nil)
+    // match(text, needle, mode): 0 contains (ignoring case and accents), 1 contains (exact case),
+    // 2 regular expression ignoring case, 3 regular expression with exact case.
+    sqlite3_create_function_v2(
+      db, "au_match", 3, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil,
+      { ctx, _, args in
+        guard let args, let raw = sqlite3_value_text(args[0]), let rawNeedle = sqlite3_value_text(args[1])
+        else {
+          sqlite3_result_int(ctx, 0)
+          return
+        }
+        let text = String(cString: raw)
+        let needle = String(cString: rawNeedle)
+        let mode = sqlite3_value_int(args[2])
+        sqlite3_result_int(ctx, TextMatch.matches(text, needle, mode: Int(mode)) ? 1 : 0)
+      }, nil, nil, nil)
+  }
+
+  /// Column names of a table, so queries can adapt to the schema of this macOS version.
+  func columns(_ table: String) -> Set<String> {
+    Set(((try? rows("SELECT name FROM pragma_table_info(?)", [table])) ?? []).compactMap { $0["name"] as? String })
   }
 
   deinit { sqlite3_close(db) }
@@ -93,4 +114,52 @@ final class ReadDatabase {
   }
 
   private var error: AppFailure { AppFailure(String(cString: sqlite3_errmsg(db))) }
+}
+
+/// Text matching shared by Messages (inside SQLite) and Notes.
+enum TextMatch {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var expressions: [String: NSRegularExpression] = [:]
+
+  static func matches(_ text: String, _ needle: String, mode: Int) -> Bool {
+    switch mode {
+    case 0: return text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    case 1: return text.contains(needle)
+    default:
+      guard let expression = regex(needle, ignoringCase: mode == 2) else { return false }
+      return expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+  }
+
+  static func regex(_ pattern: String, ignoringCase: Bool) -> NSRegularExpression? {
+    let key = (ignoringCase ? "i:" : "c:") + pattern
+    return lock.withLock {
+      if let cached = expressions[key] { return cached }
+      let made = try? NSRegularExpression(pattern: pattern, options: ignoringCase ? [.caseInsensitive] : [])
+      if expressions.count > 64 { expressions.removeAll() }
+      expressions[key] = made
+      return made
+    }
+  }
+
+  /// Splits a query into words, keeping "quoted phrases" together.
+  static func terms(_ query: String) -> [String] {
+    var result: [String] = []
+    var current = ""
+    var quoted = false
+    for ch in query {
+      if ch == "\"" || ch == "“" || ch == "”" {
+        if !current.isEmpty { result.append(current) }
+        current = ""
+        quoted.toggle()
+      } else if ch.isWhitespace && !quoted {
+        if !current.isEmpty { result.append(current) }
+        current = ""
+      } else {
+        current.append(ch)
+      }
+    }
+    if !current.isEmpty { result.append(current) }
+    return result
+  }
 }

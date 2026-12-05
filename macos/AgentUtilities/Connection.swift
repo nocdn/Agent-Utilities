@@ -126,7 +126,9 @@ final class Connection: ObservableObject {
         reply["result"] = result
       } catch {
         reply["ok"] = false
-        reply["error"] = ["code": "failed", "message": error.localizedDescription]
+        reply["error"] = [
+          "code": (error as? AppFailure)?.code ?? "failed", "message": error.localizedDescription,
+        ]
       }
       guard configuration == origin else { return }
       responses[id] = (Date(), reply)
@@ -139,27 +141,38 @@ final class Connection: ObservableObject {
   {
     let d = UserDefaults.standard
     guard d.bool(forKey: "setup"), d.string(forKey: "backupDestination") == nil else {
-      throw AppFailure("Complete setup in Agent Utilities on the Mac.")
+      throw AppFailure(
+        "Agent Utilities on the Mac hasn't been set up yet. Ask the user to open it and grant its permissions.",
+        code: "permission_needed")
     }
     if Messages.commands.contains(cmd) {
       guard d.bool(forKey: "messagesEnabled") else {
-        throw AppFailure("Messages access is off in Settings.")
+        throw AppFailure(
+          "The user turned off Messages access in Agent Utilities on the Mac.", code: "feature_disabled")
       }
       return try Messages(db: ReadDatabase(url: Messages.url)).run(cmd, params)
     }
-    guard Notes.commands.contains(cmd), d.bool(forKey: "notesEnabled") else {
-      throw AppFailure("Notes access is off or the command is unknown.")
+    guard Notes.commands.contains(cmd) else {
+      throw AppFailure("Unknown command \(cmd).", code: "unknown_command")
+    }
+    guard d.bool(forKey: "notesEnabled") else {
+      throw AppFailure(
+        "The user turned off Notes access in Agent Utilities on the Mac.", code: "feature_disabled")
     }
     if Notes.writes.contains(cmd) {
       guard d.bool(forKey: "writesEnabled") else {
-        throw AppFailure("Note editing is off in Settings.")
+        throw AppFailure(
+          "The user turned off note editing in Agent Utilities on the Mac (reading still works).",
+          code: "feature_disabled")
       }
       // An interrupted Apple Event might have succeeded. Never replay the mutation after a restart.
       var claimed = (d.dictionary(forKey: "writeRequests") as? [String: Date] ?? [:]).filter {
         $0.value.timeIntervalSinceNow > -3600
       }
       guard claimed[id] == nil else {
-        throw AppFailure("This change was already attempted. Read the item to verify it.")
+        throw AppFailure(
+          "This change was already attempted. Read the note to check whether it was applied.",
+          code: "conflict")
       }
       claimed[id] = Date()
       d.set(claimed, forKey: "writeRequests")

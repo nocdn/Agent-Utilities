@@ -24,9 +24,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     d.register(defaults: ["notesEnabled": true, "messagesEnabled": true, "writesEnabled": true])
     do { try LocalSetup.importConnection() } catch { state.issue = error.localizedDescription }
     state.connection.reconnect()
+    // Contacts access arrived after the first setup: ask once on launch instead of repeating setup.
+    if d.bool(forKey: "setup") { Task { await ContactBook.requestAccess() } }
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = NSImage(named: "MenuIcon")
-    item.button?.image?.isTemplate = true
+    // The status item keeps the standard square width; only the glyph inside is drawn smaller.
+    if let icon = NSImage(named: "MenuIcon")?.copy() as? NSImage {
+      icon.size = NSSize(width: 15, height: 15)
+      icon.isTemplate = true
+      item.button?.image = icon
+      item.button?.imageScaling = .scaleNone
+    }
     item.button?.setAccessibilityLabel("Agent Utilities")
     item.button?.toolTip = "Agent Utilities"
     let menu = NSMenu()
@@ -47,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc private func settings() {
     if window == nil {
       let w = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 425, height: 385),
+        contentRect: NSRect(x: 0, y: 0, width: 425, height: Overview.height),
         styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
       w.title = "Agent Utilities"
       w.titleVisibility = .hidden
@@ -103,6 +110,8 @@ final class MacSettings: ObservableObject {
           d.removeObject(forKey: "backupDestination")
         }
         _ = try await Task.detached { try Notes.run("authorize") }.value
+        // Optional: shows contact names instead of phone numbers in Messages results.
+        await ContactBook.requestAccess()
         d.set(true, forKey: "setup")
         setup = true
       } catch {
@@ -118,13 +127,12 @@ final class MacSettings: ObservableObject {
 }
 
 struct Overview: View {
+  static let height: CGFloat = 318
   @ObservedObject var state: MacSettings
   @State private var popover = false
   var body: some View {
     VStack(alignment: .leading, spacing: 20) {
       VStack(alignment: .leading, spacing: 7) {
-        Image(systemName: "location").font(.system(size: 44, weight: .semibold)).foregroundStyle(
-          Color.indigo)
         Text("Agent Utilities").font(.largeTitle.bold())
         Text(
           "Connect this Mac to your MCP server so your agents can work with Apple Notes and Messages."
@@ -143,16 +151,22 @@ struct Overview: View {
       }
       HStack {
         Spacer()
+        // Plain tinted text, like the Settings button on iOS.
         Button(
           state.setup ? "Settings" : (state.busy ? "Checking permissions…" : "Grant permissions")
         ) {
           if state.setup { popover.toggle() } else { state.grant() }
-        }.disabled(state.busy).popover(isPresented: $popover) {
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(state.busy ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+        .onHover { $0 ? NSCursor.pointingHand.push() : NSCursor.pop() }
+        .disabled(state.busy).popover(isPresented: $popover, arrowEdge: .bottom) {
           Preferences(state: state, connection: state.connection)
         }
         Spacer()
       }
-    }.padding(28).padding(.top, 12).frame(width: 425, height: 385)
+    }.padding(.horizontal, 28).padding(.top, 34).padding(.bottom, 24)
+      .frame(width: 425, height: Overview.height, alignment: .top)
   }
 }
 
@@ -167,12 +181,12 @@ struct Preferences: View {
   @State var error = ""
   var body: some View {
     Form {
-      Section("Agent access") {
+      Section {
         Toggle("Read Notes", isOn: $notes)
         Toggle("Allow changes to Notes", isOn: $writes).disabled(!notes)
         Toggle("Read Messages", isOn: $messages)
       }
-      Section("Connection") {
+      Section {
         TextField("Server URL", text: $server)
         SecureField("Access token", text: $token)
         LabeledContent("Status", value: connection.status)
@@ -192,7 +206,9 @@ struct Preferences: View {
         }
         if !error.isEmpty { Text(error).font(.caption) }
       }
-      Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
-    }.formStyle(.grouped).frame(width: 355, height: 405)
+      Section {
+        Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
+      }
+    }.formStyle(.grouped).frame(width: 355, height: 340)
   }
 }

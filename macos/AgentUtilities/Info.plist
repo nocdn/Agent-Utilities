@@ -24,5 +24,7 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Allow agents connected to your server to read and organize Apple Notes.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Agent Utilities shows your agents contact names instead of phone numbers in Messages results.</string>
 </dict>
 </plist>

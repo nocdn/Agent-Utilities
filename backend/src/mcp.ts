@@ -16,7 +16,9 @@ Use get_last_known_location for a quick answer when a recent position is good en
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
-Apple Notes and read-only Messages tools run on the connected Mac and respect its sharing settings.
+Mac tools (run by the Agent Utilities menu bar app on the user's Mac, which must be awake and online):
+- Apple Notes (synced with the iPhone via iCloud): list_note_folders, list_notes, search_notes (full text, ranked, with excerpts), get_note (Markdown by default), create_note and update_note (Markdown in; append, prepend, replace or exact find-and-replace edits), move_note, delete_note (to Recently Deleted), create_note_folder, rename_note_folder, delete_note_folder, show_note.
+- Messages, read-only (iMessage, SMS and RCS history synced to the Mac): list_chats, search_messages (text plus filters for person, conversation, dates, direction, service, attachments, read state; optional context), get_chat_messages (transcripts with paging), get_message, list_message_attachments, get_unread_messages, get_message_stats. People can be named by contact name, phone number or email. Never quote private messages beyond what the user asked for.
 Phone tools usually answer within a second or two. If the app needs the user (for example to grant a permission), they get a notification and the call waits for them; errors come back with a code such as permission_needed, denied, feature_disabled, not_found or invalid, plus a message to relay.
 Dates: use ISO 8601 with the user's UTC offset ('YYYY-MM-DD' for all-day); list_devices and get_device_status report the phone's time zone.`;
 
@@ -220,7 +222,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
     run: async (args) => {
       const { device: deviceQuery, ...params } = args ?? {};
       const invalid = validateMacArgs(name, params);
-      if (invalid) return jsonResult({code: "invalid", message: invalid}, true);
+      if (invalid) return jsonResult({ status: "error", code: "invalid", message: invalid }, true);
       const device = hub.find(deviceQuery, name);
       if (!device) return noDevice(hub, deviceQuery, name);
       console.log(new Date().toISOString(), "[mcp]", `command ${name}`);
@@ -233,7 +235,11 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
         const result = outcome.result && typeof outcome.result === "object" ? (outcome.result as Record<string, unknown>) : { result: outcome.result };
         return jsonResult({ status: "ok", device: device.name, ...result });
       }
-      return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message: outcome.message }, true);
+      const message =
+        outcome.code === "offline" && device.platform === "macOS"
+          ? `${device.name} isn't connected right now: the Mac may be asleep or offline, or Agent Utilities isn't running on it.`
+          : outcome.message;
+      return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message }, true);
     },
   });
 
@@ -375,7 +381,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
       {},
       { readOnly: true },
     ),
-    ...macCommands.map(c => define(c.name, c.name.replaceAll("_", " "), c.description, c.fields, c)),
+    ...macCommands.map((c) => define(c.name, c.title, c.description, c.fields, c)),
   ];
 }
 
