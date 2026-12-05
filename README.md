@@ -153,3 +153,12 @@ The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no s
 - Silent pushes are rate-limited by iOS (Apple's guidance is a few per hour). Under heavier use some requests fall back to the tap-to-share notification. The proper fix is Apple's Location Push Service Extension (what Life360 uses), which needs the `com.apple.developer.location.push` entitlement granted by Apple.
 - If a silent push is held back, the visible notification follows 7 s later and answers as soon as you tap it.
 - A request uses best accuracy for at most about 12 s, then location updates stop again.
+
+## macOS menu bar app
+
+Build the AgentUtilitiesMac scheme in `macos/AgentUtilitiesMac.xcodeproj` and install **Agent Utilities.app** in Applications. The macOS 14+ app connects to the same HTTPS backend as the iPhone. The backend routes commands by device capability and continues to support previously paired iPhones.
+
+Open **Settings** from the menu bar and choose **Grant permissions**. Enable Full Disk Access for Agent Utilities, reopen the app if macOS asks, and approve automation of Notes. Setup also registers the app to open at login. The settings popover contains the server URL and access token, separate switches for reading and editing Notes, read-only Messages access, and the login item switch. The Mac stores the token in Keychain.
+
+- **Notes** supports folder and account discovery, paged listing, full-text search, date filters, formatted HTML or plain text, creating and editing notes, moving notes, and managing folders. An edit can check the note’s last modification time. Locked note contents are unavailable, and body edits on notes with attachments are refused to preserve their contents.
+- **Messages** opens the local Messages database read-only. Agents can page through conversations, search message text, filter by sender, dates, direction, service and attachments, read surrounding messages, list unread messages and attachment metadata, and group counts by conversation or time. Coverage depends on the history synced to the Mac. Participants are identified by phone or email. Attachment results describe local files.
