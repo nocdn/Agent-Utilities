@@ -1,5 +1,6 @@
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
 import type { Config } from "./config";
+import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
 
 /**
  * A small, dependency-free MCP server speaking the Streamable HTTP transport in stateless mode:
@@ -9,12 +10,13 @@ import type { Config } from "./config";
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version: "1.0.0" };
 
-const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (currently their iPhone) through the Agent Utilities app.
+const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (iPhone and Mac) through the Agent Utilities app.
 Use get_current_location when you need to know where the user is right now — it asks the phone for a fresh GPS fix, which usually takes a few seconds.
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
+Apple Notes and read-only Messages tools run on the connected Mac and respect its sharing settings.
 Phone tools usually answer within a second or two. If the app needs the user (for example to grant a permission), they get a notification and the call waits for them; errors come back with a code such as permission_needed, denied, feature_disabled, not_found or invalid, plus a message to relay.
 Dates: use ISO 8601 with the user's UTC offset ('YYYY-MM-DD' for all-day); list_devices and get_device_status report the phone's time zone.`;
 
@@ -74,6 +76,7 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
     system_version: device.systemVersion,
     time_zone: device.timeZone,
     app_version: device.appVersion,
+    capabilities: device.capabilities,
     connected: hub.isConnected(device.id),
     push_wake_available: Boolean(device.push),
     last_seen: device.lastSeenAt,
@@ -124,17 +127,17 @@ function outcomeResult(outcome: LocationOutcome): ToolResult {
   );
 }
 
-function noDevice(query?: string): ToolResult {
-  return jsonResult(
-    {
-      status: "error",
-      code: "no_device",
-      message: query
-        ? `No device matches "${query}". Use list_devices to see registered devices.`
-        : "No devices have connected yet. Open the Agent Utilities app on the iPhone and set this server's URL and token in Settings.",
-    },
-    true,
-  );
+
+
+function noDevice(hub: DeviceHub, query: string | undefined, tool: string): ToolResult {
+  const onMac = macCommandNames.has(tool);
+  const named = query ? hub.find(query) : undefined;
+  let message: string;
+  if (named) message = `${named.name} can't run ${tool}. ${onMac ? "It needs the Agent Utilities app on a Mac." : "It needs the Agent Utilities app on an iPhone."} Leave out device to pick one automatically.`;
+  else if (query) message = `No device matches "${query}". Use list_devices to see registered devices.`;
+  else if (onMac) message = "No Mac is set up for this yet. Open Agent Utilities on the Mac, grant its permissions and connect it to this server in its Settings.";
+  else message = "No iPhone has connected yet. Open the Agent Utilities app on the iPhone and set this server's URL and token in Settings.";
+  return jsonResult({ status: "error", code: "no_device", message }, true);
 }
 
 const reminderFields = {
@@ -216,8 +219,10 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
     annotations: { readOnlyHint: options.readOnly, destructiveHint: options.destructive ?? false, openWorldHint: false },
     run: async (args) => {
       const { device: deviceQuery, ...params } = args ?? {};
-      const device = hub.find(deviceQuery);
-      if (!device) return noDevice(deviceQuery);
+      const invalid = validateMacArgs(name, params);
+      if (invalid) return jsonResult({code: "invalid", message: invalid}, true);
+      const device = hub.find(deviceQuery, name);
+      if (!device) return noDevice(hub, deviceQuery, name);
       console.log(new Date().toISOString(), "[mcp]", `command ${name}`);
       const outcome = await hub.runCommand(device, name, params, {
         timeoutMs: config.defaultTimeoutMs,
@@ -370,13 +375,14 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
       {},
       { readOnly: true },
     ),
+    ...macCommands.map(c => define(c.name, c.name.replaceAll("_", " "), c.description, c.fields, c)),
   ];
 }
 
 export function createMcpHandler(hub: DeviceHub, config: Config) {
   const deviceProperty = {
     type: "string",
-    description: "Device name or id. Defaults to the most recently active device.",
+    description: "Device name or id. Defaults to a device that supports this tool, preferring a connected device.",
   };
 
   const tools: Tool[] = [
@@ -405,8 +411,8 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
       run: async (args) => {
-        const device = hub.find(args?.device);
-        if (!device) return noDevice(args?.device);
+        const device = hub.find(args?.device, "get_current_location");
+        if (!device) return noDevice(hub, args?.device, "get_current_location");
         const timeoutSeconds = Math.min(Math.max(Number(args?.timeout_seconds ?? config.defaultTimeoutMs / 1000), 5), 120);
         const maxAgeSeconds = Math.max(Number(args?.max_age_seconds ?? 0), 0);
         const outcome = await hub.requestLocation(device, {
@@ -429,8 +435,8 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: async (args) => {
-        const device = hub.find(args?.device);
-        if (!device) return noDevice(args?.device);
+        const device = hub.find(args?.device, "get_last_known_location");
+        if (!device) return noDevice(hub, args?.device, "get_last_known_location");
         const fix = hub.lastLocation(device.id);
         if (!fix) {
           return jsonResult(
@@ -477,8 +483,8 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       run: async (args) => {
-        const device = hub.find(args?.device);
-        if (!device) return noDevice(args?.device);
+        const device = hub.find(args?.device, "send_notification");
+        if (!device) return noDevice(hub, args?.device, "send_notification");
         const body = String(args?.body ?? "").trim();
         if (!body) return jsonResult({ status: "error", code: "invalid", message: "body is required." }, true);
         const title = String(args?.title ?? "").trim() || "Agent";

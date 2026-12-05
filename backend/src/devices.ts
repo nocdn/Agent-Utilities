@@ -26,8 +26,18 @@ export interface DeviceRecord {
   timeZone?: string;
   permissions: DevicePermissions;
   push?: { token: string; environment: ApnsEnvironment };
+  /** Tool names this device can run (reported in hello). Older iPhone builds don't send it. */
+  capabilities?: string[];
   lastSeenAt: string;
 }
+
+/** What iPhone builds from before capability reporting can do. */
+const LEGACY_IPHONE_CAPABILITIES = new Set([
+  "get_current_location", "get_last_known_location", "send_notification", "list_reminder_lists", "list_reminders",
+  "get_reminder", "create_reminder", "create_reminders", "update_reminder", "complete_reminder", "delete_reminder",
+  "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity",
+  "get_steps", "get_device_status",
+]);
 
 export interface LocationFix {
   latitude: number;
@@ -180,8 +190,14 @@ export class DeviceHub {
   }
 
   /** Finds a device by id or (partial, case-insensitive) name. Defaults to the most recently seen device. */
-  find(query?: string): DeviceRecord | undefined {
-    const devices = this.list();
+  supports(device: DeviceRecord, capability: string): boolean {
+    if (device.capabilities) return device.capabilities.includes(capability);
+    return device.platform !== "macOS" && LEGACY_IPHONE_CAPABILITIES.has(capability);
+  }
+
+  /** The device to run a tool on: the one named, or the most recently active one that supports the tool. */
+  find(query?: string, capability?: string): DeviceRecord | undefined {
+    const devices = this.list().filter((d) => !capability || this.supports(d, capability));
     if (!query) return devices.find((d) => this.isConnected(d.id)) ?? devices[0];
     const needle = query.toLowerCase();
     return (
@@ -214,7 +230,7 @@ export class DeviceHub {
         // location iOS hands over when significant-change monitoring relaunches the app) never do.
         const takenAt = Date.parse(fix.timestamp);
         for (const request of this.pending.values()) {
-          if (request.deviceId === deviceId && !request.settled && takenAt >= request.createdAt - 5_000) {
+          if (request.kind === "location" && request.deviceId === deviceId && !request.settled && takenAt >= request.createdAt - 5_000) {
             this.settle(request.id, { location: fix });
           }
         }
@@ -277,6 +293,7 @@ export class DeviceHub {
       appVersion: info.appVersion ?? existing?.appVersion,
       battery: message.battery ?? existing?.battery,
       timeZone: info.timeZone ?? existing?.timeZone,
+      capabilities: Array.isArray(message.capabilities) ? message.capabilities.map(String) : existing?.capabilities,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }
@@ -496,6 +513,7 @@ export class DeviceHub {
     });
     const settlement = await Promise.race([settled, timeout]);
     timers.forEach(clearTimeout);
+    if (device.platform === "macOS") this.pending.delete(requestId);
     return { settlement, offline: false, deliveries, latencyMs: Date.now() - started, request };
   }
 
