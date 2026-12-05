@@ -1,6 +1,6 @@
 # Agent Utilities
 
-Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. The first utility is **live location**: an agent calls `get_current_location`, your iPhone takes a fresh GPS fix and the answer comes back to the agent, usually in under a second.
+Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. From your iPhone, agents can get your **live location** (a fresh GPS fix, usually in under a second), read and manage **Apple Reminders**, **send you notifications**, look up **contacts**, and read **steps, motion activity and device status**.
 
 ```
 ┌────────────┐  MCP (HTTP)   ┌──────────────────────┐  WebSocket / APNs push  ┌──────────────────┐
@@ -32,7 +32,28 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 |------|--------------|
 | `get_current_location` | Fresh fix from the phone: latitude, longitude, accuracy, altitude, speed, address, city, country, and Apple Maps and Google Maps links. Options: `device`, `max_age_seconds` (accept a recent stored fix), `timeout_seconds` (5–120, default 30). Falls back to the last known location, with its age, if the phone can't be reached. |
 | `get_last_known_location` | The most recent stored fix without contacting the phone. Kept fresh by background updates while the background session runs. |
-| `list_devices` | Registered devices: connection state, push availability, location permission and accuracy, battery level. |
+| `list_devices` | Registered devices: connection state, push availability, time zone, location permission and accuracy, battery level, and each feature's on/off state and iOS permission. |
+| `send_notification` | Shows a notification on the phone: `title`, `body` (about four lines in the banner), optional `subtitle`, `interruption_level` (`passive`, `active`, `time_sensitive`), `sound`, `url` (opened on tap) and `thread`. It's a communication notification: a pastel purple bell avatar with the app icon as a badge. Works with the app closed. |
+| `list_reminder_lists` | Reminder lists with colour, account, number of open reminders and which one is the default. |
+| `list_reminders` | Reminders filtered by `list`, `status` (`incomplete`, `completed`, `all`), `due_before`/`due_after`, text `query` and `limit`; soonest due first. |
+| `get_reminder` | One reminder with every field. |
+| `create_reminder` | Title plus optional `notes`, `list`, `due` (`YYYY-MM-DD` all-day or ISO date-time), `notify`, `priority`, `url`, `alarms` (absolute or minutes before), `location_alarm` (arriving at or leaving a place) and `recurrence` (daily/weekly/monthly/yearly, interval, weekdays, end date or count). |
+| `create_reminders` | Up to 100 reminders in one call, validated first and saved together. |
+| `update_reminder` | Changes any of the fields above, renames, moves between lists, completes or reopens. Alerts follow a changed due time. |
+| `complete_reminder` / `delete_reminder` | Ticks off or deletes a reminder. |
+| `create_reminder_list` / `update_reminder_list` / `delete_reminder_list` | Manage lists (name, colour). Deleting needs the exact name or id. |
+| `search_contacts` | Searches by name, phone number or email (with a looser fallback match) and returns phones, emails, addresses, company, job title, birthday, dates and relations. |
+| `get_motion_activity` | Current activity and a timeline of stationary/walking/running/cycling/driving segments for the last `hours` (up to 168), with minutes per activity. |
+| `get_steps` | Steps, distance, floors and pace between `start` and `end` (default: today). |
+| `get_device_status` | Battery, Low Power Mode, thermal state, network, storage, local time and time zone, and every feature's permission. |
+
+### How phone commands run
+
+Reminders, contacts, motion and status tools are *commands*. They travel like location requests (WebSocket, then a silent push, then a visible push) and run in the app. As soon as the phone starts on one it reports `running`, which stops the escalation. If the visible push is needed (the app was force-quit or iOS held back the silent push), the **notification service extension** runs the command itself and turns the notification into a receipt, for example *Reminder added · “Buy milk” · today 17:30*. The app and the extension claim each request with a file in the shared app group container, so a command never runs twice. Duplicate reminders can't happen even when both receive it.
+
+When a command needs an iOS permission that hasn't been granted yet, it can't ask from the background. The owner gets *“An agent wants to add the reminder “Buy milk”. Tap to allow Reminders access.”*, the call waits (`awaiting_user`), and tapping opens the app, shows the iOS prompt and finishes the command. Errors come back to the agent as `permission_needed`, `denied`, `feature_disabled`, `not_found`, `invalid` or `failed`, each with a readable message.
+
+None of these features use location services, so none of them can turn on the location indicator. Location-based reminder alerts are monitored by iOS's Reminders service, not by this app.
 
 ## Running the backend
 
@@ -97,21 +118,22 @@ xcodegen generate            # project.yml is the source of truth; the generated
 open AgentUtilities.xcodeproj
 ```
 
-The app targets iOS 26+ and uses automatic signing with team `7CAU3XFRLQ`. Its capabilities are Push Notifications, Time Sensitive Notifications, and the Location updates and Remote notifications background modes.
+The app targets iOS 26+ and uses automatic signing with team `7CAU3XFRLQ`. Its capabilities are Push Notifications, Time Sensitive Notifications, Communication Notifications, the App Group `group.bartoszbak.org.agent-utilities` (shared with the `NotificationService` extension), and the Location updates and Remote notifications background modes. Code shared by the app and the extension lives in `ios/Shared/`.
 
 In the app, open **Settings** and:
 
 1. Turn on **Share location with agents**, then allow location access. Choose **Always** and keep **Precise Location** on.
 2. Enter the **server URL** and **access token**. The Status section shows *Connected* once the socket is up.
-3. Optionally turn on **Update location in the background** so `get_last_known_location` stays fresh between requests. It uses significant-change monitoring, so iOS shows the location arrow while it's on. Live requests work either way through push wake-ups.
+3. Under **Agent Access**, allow Reminders, Contacts and Motion & Fitness (each can be switched off), and make sure notifications are allowed.
+4. Optionally turn on **Update location in the background** so `get_last_known_location` stays fresh between requests. It uses significant-change monitoring, so iOS shows the location arrow while it's on. Live requests work either way through push wake-ups.
 
 You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`.
 
-**Diagnostics:** the app logs connections, wake-ups and requests to `Library/Logs/agent-utilities.log`. Export it from Settings → Diagnostics, or pull it from a connected device:
+**Diagnostics:** the app and its extension log connections, wake-ups and requests to `Library/Logs/agent-utilities.log` in the app group container (extension lines start with `[nse]`). Export it from Settings → Diagnostics, or pull it from a connected device:
 
 ```sh
-xcrun devicectl device copy from --device <udid> --domain-type appDataContainer \
-  --domain-identifier bartoszbak.org.agent-utilities \
+xcrun devicectl device copy from --device <udid> --domain-type appGroupDataContainer \
+  --domain-identifier group.bartoszbak.org.agent-utilities \
   --source Library/Logs/agent-utilities.log --destination ./agent-utilities.log
 ```
 
@@ -119,8 +141,9 @@ xcrun devicectl device copy from --device <udid> --domain-type appDataContainer 
 
 The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no socket, for example during a push wake, it sends the same messages to `POST /api/device/messages`.
 
-- App → server: `hello` (device info, permissions, battery, push token), `location` (optionally with `requestId`), `location_error`, `request_state` (`locating` / `awaiting_user`).
-- Server → app: `welcome` (with any pending requests), `location_request`.
+- App → server: `hello` (device info and time zone, permissions and per-feature state, battery, push token), `location` (optionally with `requestId`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
+- Server → app: `welcome` (with any pending requests), `location_request`, `command` (`command`, `params`).
+- Pushes carry the same request (`kind: location_request | command`, or `agent_message` for `send_notification`). Oversized parameters are left out (`fetch: true`) and fetched from the pending list.
 - `GET /api/device/pending?deviceId=…` lists requests that are still waiting, so a freshly opened or woken app can answer them.
 
 ## Limits
