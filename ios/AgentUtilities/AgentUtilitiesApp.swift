@@ -93,10 +93,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = response.notification.request.content.userInfo
         switch userInfo["kind"] as? String {
         case "agent_message":
-            // A link the agent attached opens straight away (e.g. a web page or another app).
-            if let link = userInfo["url"] as? String, let url = URL(string: link) {
-                await UIApplication.shared.open(url)
-            }
+            // Show the full message in a sheet (with its link, if the agent attached one).
+            AgentMessageCenter.shared.message = AgentMessage(response.notification)
         case "location_request":
             await AgentConnection.shared.wake()
         case "command":

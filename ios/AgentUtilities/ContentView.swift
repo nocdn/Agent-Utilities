@@ -47,8 +47,10 @@ struct ContentView: View {
             }
             .padding(28)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .agentMessageSheet(isEnabled: isShowingSettings == false)
             .fullScreenCover(isPresented: $isShowingSettings) {
                 SettingsView()
+                    .agentMessageSheet(isEnabled: true)
             }
         }
     }

@@ -458,7 +458,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
         type: "object",
         properties: {
           title: { type: "string", description: "Bold first line, e.g. who/what it is from or a short headline. Keep it under ~40 characters." },
-          body: { type: "string", description: "The message text. About four lines fit in the banner." },
+          body: { type: "string", description: "The message text. About four lines fit in the banner; tapping the notification opens the full text in the app, so longer messages are fine." },
           subtitle: { type: "string", description: "Optional second line between title and body." },
           interruption_level: {
             type: "string",
@@ -467,7 +467,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
               "passive: silent, no banner when the screen is on. active (default): normal banner and sound. time_sensitive: breaks through Focus modes and stays on the Lock Screen longer; use only for things that really need attention now.",
           },
           sound: { type: "boolean", description: "Play the notification sound (default true; ignored for passive)." },
-          url: { type: "string", description: "Optional link opened when the user taps the notification." },
+          url: { type: "string", description: "Optional link, shown with the message when the user opens it." },
           thread: { type: "string", description: "Optional thread id to group related notifications together." },
           device: deviceProperty,
         },
