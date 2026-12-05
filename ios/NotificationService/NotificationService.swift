@@ -19,9 +19,17 @@ final class NotificationService: UNNotificationServiceExtension {
             self.fallback = request.content
         }
         let content = request.content
+        let identifier = request.identifier
         Task {
+            await CommandExecutor.clearReadNotifications()
             let result = await Self.process(content)
             self.deliver(result)
+            // Reads shouldn't leave anything behind. The notification only exists once it's delivered, so
+            // remove it shortly after (the next extension run or app launch clears any that survive).
+            if result.threadIdentifier == CommandExecutor.readsThread {
+                try? await Task.sleep(for: .milliseconds(800))
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+            }
         }
     }
 
@@ -48,9 +56,15 @@ final class NotificationService: UNNotificationServiceExtension {
 
         case "command":
             let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
-            if let summary = await runCommand(info) {
-                content.title = summary.title
-                content.body = summary.body
+            if let outcome = await runCommand(info) {
+                content.title = outcome.summary.title
+                content.body = outcome.summary.body
+                if outcome.needsUser {
+                    // Even a read needs the owner now: make it a real, time-sensitive alert.
+                    content.threadIdentifier = "agent-requests"
+                    content.interruptionLevel = .timeSensitive
+                    content.sound = .default
+                }
             }
             // Receipts and prompts keep the plain app icon; the bell avatar is only for agent messages.
             return content
@@ -60,8 +74,8 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    /// Returns the notification text to show, or nil to keep the server's.
-    private static func runCommand(_ info: [AnyHashable: Any]) async -> RequestClaims.Summary? {
+    /// Returns the notification text to show (and whether the owner must act), or nil to keep the server's.
+    private static func runCommand(_ info: [AnyHashable: Any]) async -> (summary: RequestClaims.Summary, needsUser: Bool)? {
         guard let id = info["requestId"] as? String, let command = info["command"] as? String else { return nil }
         guard let params = info["params"] as? [String: Any] else {
             // Parameters too large for a push: the app fetches them when the owner taps.
@@ -70,7 +84,7 @@ final class NotificationService: UNNotificationServiceExtension {
         guard RequestClaims.claim(id) else {
             // The app is already on it (or finished); show what it did.
             DiagnosticsLog.log("command \(id.prefix(8)) \(command) claimed by the app")
-            return await RequestClaims.deliverSaved(id, waiting: 8)?.summary
+            return await RequestClaims.deliverSaved(id, waiting: 8).map { ($0.summary, false) }
         }
         DiagnosticsLog.log("command \(id.prefix(8)) \(command) running in extension")
         await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "running"])
@@ -82,7 +96,7 @@ final class NotificationService: UNNotificationServiceExtension {
             let delivered = await DeviceAPI.post(message, attempts: 3)
             if delivered { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
-            return summary
+            return (summary, false)
         } catch {
             let failure = CommandError.wrap(error)
             if failure.code == "permission_needed" {
@@ -90,14 +104,14 @@ final class NotificationService: UNNotificationServiceExtension {
                 RequestClaims.release(id)
                 await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": failure.message])
                 DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
-                return CommandExecutor.prompt(command, params: params, error: failure)
+                return (CommandExecutor.prompt(command, params: params, error: failure), true)
             }
             let summary = RequestClaims.Summary(title: "Agent request failed", body: failure.message)
             let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
             RequestClaims.finish(id, summary: summary, message: message)
             if await DeviceAPI.post(message, attempts: 3) { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code)")
-            return summary
+            return (summary, false)
         }
     }
 }

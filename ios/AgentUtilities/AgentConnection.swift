@@ -89,6 +89,7 @@ final class AgentConnection: NSObject, ObservableObject {
         }
         await sendStatus()
         await answerPendingRequests()
+        await CommandExecutor.clearReadNotifications()
     }
 
     func updatePushToken(_ token: String) {
@@ -319,7 +320,14 @@ final class AgentConnection: NSObject, ObservableObject {
             if delivered { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             Notifier.clearRequestNotification(id)
-            if AppSettings.notifyOnRequest, isActive == false { Notifier.postReceipt(summary, thread: "agent-receipts") }
+            let isRead = CommandExecutor.readOnly.contains(command)
+            if isRead {
+                // The extension may show the passive fallback push a moment later; tidy it away.
+                try? await Task.sleep(for: .seconds(2))
+                await CommandExecutor.clearReadNotifications()
+            } else if AppSettings.notifyOnRequest, isActive == false {
+                Notifier.postReceipt(summary, thread: "agent-receipts")
+            }
             Task { await sendStatus() }
         } catch {
             let failure = CommandError.wrap(error)

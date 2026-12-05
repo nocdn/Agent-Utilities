@@ -102,7 +102,7 @@ struct SettingsView: View {
                     Toggle(isOn: $notifyOnRequest) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Notify me on every request")
-                            Text("Show a notification each time an agent receives your location or uses your reminders, contacts or activity.")
+                            Text("Show a notification each time an agent receives your location or changes your reminders. Agents only reading your data never notify you.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

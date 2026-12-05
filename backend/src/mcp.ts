@@ -222,6 +222,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
       const outcome = await hub.runCommand(device, name, params, {
         timeoutMs: config.defaultTimeoutMs,
         userResponseMs: config.userResponseMs,
+        readOnly: options.readOnly,
       });
       if (outcome.status === "ok") {
         const result = outcome.result && typeof outcome.result === "object" ? (outcome.result as Record<string, unknown>) : { result: outcome.result };

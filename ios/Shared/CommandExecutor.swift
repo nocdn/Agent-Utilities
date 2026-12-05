@@ -32,6 +32,24 @@ enum CommandExecutor {
         "complete_reminder", "delete_reminder", "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
     ]
 
+    /// Commands that only read data. They never leave a notification behind (their fallback push is passive
+    /// and removed once answered); only changes get a receipt.
+    static let readOnly: Set<String> = [
+        "list_reminder_lists", "list_reminders", "get_reminder", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
+    ]
+
+    /// Thread of the passive pushes for read-only commands.
+    static let readsThread = "agent-reads"
+
+    /// Removes the passive notifications left by read-only commands.
+    static func clearReadNotifications() async {
+        let center = UNUserNotificationCenter.current()
+        let ids = await center.deliveredNotifications()
+            .filter { $0.request.content.threadIdentifier == readsThread }
+            .map(\.request.identifier)
+        if ids.isEmpty == false { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+
     static func run(_ command: String, params: [String: Any], interactive: Bool) async throws -> [String: Any] {
         switch command {
         case "list_reminder_lists": return try await Reminders(interactive: interactive).lists()

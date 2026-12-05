@@ -88,6 +88,8 @@ interface PendingRequest {
   kind: RequestKind;
   command?: string;
   params?: Record<string, unknown>;
+  /** Read-only command: its fallback push is passive (no banner or sound) and removed once answered. */
+  quiet?: boolean;
   createdAt: number;
   state: RequestState;
   stateMessage?: string;
@@ -390,10 +392,11 @@ export class DeviceHub {
         : {
             aps: {
               alert,
-              sound: "default",
+              sound: request.quiet ? undefined : "default",
               "content-available": 1,
               "mutable-content": 1,
-              "thread-id": request.kind === "location" ? "location-requests" : "agent-requests",
+              "interruption-level": request.quiet ? "passive" : undefined,
+              "thread-id": request.kind === "location" ? "location-requests" : request.quiet ? "agent-reads" : "agent-requests",
             },
             ...body,
           };
@@ -415,7 +418,7 @@ export class DeviceHub {
    */
   private async dispatch(
     device: DeviceRecord,
-    spec: { kind: RequestKind; command?: string; params?: Record<string, unknown> },
+    spec: { kind: RequestKind; command?: string; params?: Record<string, unknown>; quiet?: boolean },
     options: { timeoutMs: number; userResponseMs: number },
   ): Promise<{ settlement: Settlement | null; offline: boolean; deliveries: string[]; latencyMs: number; request: PendingRequest }> {
     const started = Date.now();
@@ -443,22 +446,28 @@ export class DeviceHub {
     if (canPush) {
       const silentDelay = socket ? 4_000 : 0;
       const isWaiting = () => !request.settled && request.state === "sent";
-      timers.push(
-        setTimeout(async () => {
-          if (!isWaiting()) return;
-          const sent = await this.push(device, "background", request);
-          if (sent) deliveries.push(sent);
-        }, silentDelay),
-      );
+      // Commands go straight to the visible push: the notification extension runs them within about a
+      // second even when iOS is holding back silent pushes, and the push also wakes the app. Location
+      // requests need the app itself, so they try a silent push first.
+      const isCommand = request.kind === "command";
+      if (!isCommand) {
+        timers.push(
+          setTimeout(async () => {
+            if (!isWaiting()) return;
+            const sent = await this.push(device, "background", request);
+            if (sent) deliveries.push(sent);
+          }, silentDelay),
+        );
+      }
       timers.push(
         setTimeout(async () => {
           if (!isWaiting()) return;
           const sent = await this.push(device, "alert", request);
           if (sent) {
             deliveries.push(sent);
-            request.onUserPrompt?.();
+            if (!request.quiet) request.onUserPrompt?.();
           }
-        }, silentDelay + 6_000),
+        }, isCommand ? silentDelay : silentDelay + 6_000),
       );
     }
 
@@ -549,9 +558,13 @@ export class DeviceHub {
     device: DeviceRecord,
     command: string,
     params: Record<string, unknown>,
-    options: { timeoutMs: number; userResponseMs: number },
+    options: { timeoutMs: number; userResponseMs: number; readOnly?: boolean },
   ): Promise<CommandOutcome> {
-    const { settlement, offline, deliveries, latencyMs, request } = await this.dispatch(device, { kind: "command", command, params }, options);
+    const { settlement, offline, deliveries, latencyMs, request } = await this.dispatch(
+      device,
+      { kind: "command", command, params, quiet: options.readOnly },
+      options,
+    );
     if (offline) {
       return {
         status: "offline",
