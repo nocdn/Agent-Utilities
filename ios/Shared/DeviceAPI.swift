@@ -79,23 +79,57 @@ enum RequestClaims {
         try? FileManager.default.removeItem(at: url)
     }
 
-    static func finish(_ id: String, summary: Summary) {
-        guard let url = file(id), let data = try? JSONEncoder().encode(summary) else { return }
-        try? data.write(to: url)
+    /// What a finished command produced. `message` is the `command_result` for the server; if posting it
+    /// failed, whichever process wakes next delivers it (the command itself never runs twice).
+    struct Record: Codable {
+        var summary: Summary
+        var message: Data?
+        var delivered: Bool
     }
 
-    /// Waits for another process to finish a request it claimed.
-    static func waitForSummary(_ id: String, timeout: TimeInterval) async -> Summary? {
+    static func finish(_ id: String, summary: Summary, message: [String: Any]?, delivered: Bool = false) {
+        guard let url = file(id) else { return }
+        let record = Record(summary: summary, message: message.flatMap { try? JSONSerialization.data(withJSONObject: $0) }, delivered: delivered)
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func record(_ id: String) -> Record? {
+        guard let url = file(id), let data = try? Data(contentsOf: url), data.isEmpty == false else { return nil }
+        return try? JSONDecoder().decode(Record.self, from: data)
+    }
+
+    static func markDelivered(_ id: String) {
+        guard var record = record(id) else { return }
+        record.delivered = true
+        guard let url = file(id), let data = try? JSONEncoder().encode(record) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    /// Waits for another process to finish a request it claimed. Nil if it's still running or gave the request back.
+    static func waitForRecord(_ id: String, timeout: TimeInterval) async -> Record? {
         guard let url = file(id) else { return nil }
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if let data = try? Data(contentsOf: url), data.isEmpty == false {
-                return try? JSONDecoder().decode(Summary.self, from: data)
-            }
+            if let record = record(id) { return record }
             if FileManager.default.fileExists(atPath: url.path) == false { return nil }
             try? await Task.sleep(for: .milliseconds(250))
         }
         return nil
+    }
+
+    /// Posts a result another process saved but couldn't deliver.
+    @discardableResult
+    static func deliverSaved(_ id: String, waiting timeout: TimeInterval) async -> Record? {
+        guard let record = await waitForRecord(id, timeout: timeout) else { return nil }
+        if record.delivered == false, let data = record.message,
+           let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if await DeviceAPI.post(message, attempts: 3) {
+                markDelivered(id)
+                DiagnosticsLog.log("command \(id.prefix(8)) saved result delivered")
+            }
+        }
+        return record
     }
 
     static func prune() {

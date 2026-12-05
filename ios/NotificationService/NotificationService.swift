@@ -1,12 +1,13 @@
 import UserNotifications
 
 /// Runs for every visible push from the server (`mutable-content`):
-/// - `agent_message`: a notification an agent sent; shown as a communication notification with the bell avatar.
+/// - `agent_message`: a notification an agent sent; shown as a communication notification with the bell avatar
+///   (the only kind that gets it; everything else keeps the plain app icon).
 /// - `command`: an agent request the app couldn't answer silently (e.g. it was force-quit or iOS held back the
 ///   background push). The extension runs the command itself, reports the result to the server and turns the
 ///   notification into a short receipt ("Reminder added · “Buy milk”"). If it needs a permission only the app
 ///   can ask for, the notification asks the owner to tap it instead.
-/// - `location_request`: styled only; locations come from the app.
+/// - `location_request`: shown as sent; locations come from the app.
 final class NotificationService: UNNotificationServiceExtension {
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
@@ -51,10 +52,11 @@ final class NotificationService: UNNotificationServiceExtension {
                 content.title = summary.title
                 content.body = summary.body
             }
-            return await CommunicationStyle.apply(to: content, sender: content.title)
+            // Receipts and prompts keep the plain app icon; the bell avatar is only for agent messages.
+            return content
 
         default:
-            return await CommunicationStyle.apply(to: original, sender: original.title)
+            return original
         }
     }
 
@@ -68,15 +70,17 @@ final class NotificationService: UNNotificationServiceExtension {
         guard RequestClaims.claim(id) else {
             // The app is already on it (or finished); show what it did.
             DiagnosticsLog.log("command \(id.prefix(8)) \(command) claimed by the app")
-            return await RequestClaims.waitForSummary(id, timeout: 8)
+            return await RequestClaims.deliverSaved(id, waiting: 8)?.summary
         }
         DiagnosticsLog.log("command \(id.prefix(8)) \(command) running in extension")
         await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "running"])
         do {
             let result = try await CommandExecutor.run(command, params: params, interactive: false)
             let summary = CommandExecutor.summary(command, params: params, result: result)
-            RequestClaims.finish(id, summary: summary)
-            let delivered = await DeviceAPI.post(["type": "command_result", "requestId": id, "ok": true, "result": result], attempts: 3)
+            let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": true, "result": result]
+            RequestClaims.finish(id, summary: summary, message: message)
+            let delivered = await DeviceAPI.post(message, attempts: 3)
+            if delivered { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             return summary
         } catch {
@@ -89,8 +93,9 @@ final class NotificationService: UNNotificationServiceExtension {
                 return CommandExecutor.prompt(command, params: params, error: failure)
             }
             let summary = RequestClaims.Summary(title: "Agent request failed", body: failure.message)
-            RequestClaims.finish(id, summary: summary)
-            await DeviceAPI.post(["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]], attempts: 3)
+            let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
+            RequestClaims.finish(id, summary: summary, message: message)
+            if await DeviceAPI.post(message, attempts: 3) { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code)")
             return summary
         }

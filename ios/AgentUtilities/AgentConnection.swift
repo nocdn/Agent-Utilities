@@ -296,7 +296,9 @@ final class AgentConnection: NSObject, ObservableObject {
         inFlight.insert(id)
         defer { inFlight.remove(id) }
         guard RequestClaims.claim(id) else {
-            DiagnosticsLog.log("command \(id.prefix(8)) \(command) already handled by the extension")
+            // The extension has it. If it finished but couldn't reach the server, deliver its saved result.
+            DiagnosticsLog.log("command \(id.prefix(8)) \(command) already claimed")
+            if await RequestClaims.deliverSaved(id, waiting: 10) != nil { completed.insert(id) }
             return
         }
         let application = UIApplication.shared
@@ -310,9 +312,11 @@ final class AgentConnection: NSObject, ObservableObject {
         do {
             let result = try await CommandExecutor.run(command, params: params, interactive: isActive)
             let summary = CommandExecutor.summary(command, params: params, result: result)
-            RequestClaims.finish(id, summary: summary)
+            let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": true, "result": result]
+            RequestClaims.finish(id, summary: summary, message: message)
             completed.insert(id)
-            let delivered = await send(["type": "command_result", "requestId": id, "ok": true, "result": result])
+            let delivered = await send(message)
+            if delivered { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             Notifier.clearRequestNotification(id)
             if AppSettings.notifyOnRequest, isActive == false { Notifier.postReceipt(summary, thread: "agent-receipts") }
@@ -327,9 +331,10 @@ final class AgentConnection: NSObject, ObservableObject {
                 DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
                 return
             }
-            RequestClaims.finish(id, summary: .init(title: "Agent request failed", body: failure.message))
+            let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
+            RequestClaims.finish(id, summary: .init(title: "Agent request failed", body: failure.message), message: message)
             completed.insert(id)
-            await send(["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]])
+            if await send(message) { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code) \(failure.message)")
             Notifier.clearRequestNotification(id)
         }

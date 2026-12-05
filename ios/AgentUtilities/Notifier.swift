@@ -67,9 +67,6 @@ enum Notifier {
     }
 
     private static func post(_ content: UNMutableNotificationContent, id: String) {
-        Task {
-            let styled = await CommunicationStyle.apply(to: content, sender: content.title)
-            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: styled, trigger: nil))
-        }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 }
