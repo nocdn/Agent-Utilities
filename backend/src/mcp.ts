@@ -83,6 +83,9 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
     location_authorization: device.permissions.authorization,
     location_accuracy: device.permissions.accuracy,
     background_updates_enabled: device.permissions.backgroundEnabled,
+    notifications_allowed: device.permissions.notificationsAuthorized,
+    // Per feature: whether the owner turned it on in the app, and the iOS permission state.
+    features: device.permissions.features,
   };
 }
 
