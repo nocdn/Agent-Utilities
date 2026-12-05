@@ -4,7 +4,8 @@ services:
     image: agent-utilities-backend
     restart: unless-stopped
     ports:
-      - "8787:8787"
+      # Host side of the port mapping, e.g. PUBLISH=127.0.0.1:4870 behind a reverse proxy.
+      - "${PUBLISH:-8787}:8787"
     env_file:
       - path: .env
         required: false
