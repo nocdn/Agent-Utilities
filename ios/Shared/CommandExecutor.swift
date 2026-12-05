@@ -920,7 +920,8 @@ private enum Motion {
         struct Segment { var activity: String; var start: Date; var end: Date; var confidence: Int }
         var segments: [Segment] = []
         for (index, sample) in activities.enumerated() {
-            let kind = name(sample)
+            // An unclassified sample usually continues whatever came before it.
+            let kind = name(sample) == "unknown" ? (segments.last?.activity ?? "unknown") : name(sample)
             let sampleEnd = index + 1 < activities.count ? activities[index + 1].startDate : end
             if var last = segments.last, last.activity == kind {
                 last.end = sampleEnd
