@@ -63,6 +63,8 @@ interface PendingRequest {
   stateMessage?: string;
   settled: boolean;
   resolve: (result: { location?: LocationFix; error?: { code: string; message: string } }) => void;
+  /** Called when the owner is shown a notification and has to act; extends the wait. */
+  onUserPrompt?: () => void;
 }
 
 export interface DeviceSocketData {
@@ -200,6 +202,7 @@ export class DeviceHub {
           request.state = message.state as RequestState;
           request.stateMessage = message.message;
           log(`request ${request.id} → ${request.state}${request.stateMessage ? ` (${request.stateMessage})` : ""}`);
+          if (request.state === "awaiting_user") request.onUserPrompt?.();
         }
         return { ok: true };
       }
@@ -350,7 +353,7 @@ export class DeviceHub {
 
   async requestLocation(
     device: DeviceRecord,
-    options: { timeoutMs: number; maxAgeMs: number },
+    options: { timeoutMs: number; maxAgeMs: number; userResponseMs: number },
   ): Promise<LocationOutcome> {
     const started = Date.now();
     const lastKnown = this.locations.get(device.id);
@@ -423,12 +426,42 @@ export class DeviceHub {
         setTimeout(async () => {
           if (!isWaiting()) return;
           const sent = await this.push(device, "alert", requestId);
-          if (sent) deliveries.push(sent);
+          if (sent) {
+            deliveries.push(sent);
+            this.pending.get(requestId)?.onUserPrompt?.();
+          }
         }, silentDelay + 7_000),
       );
     }
 
-    const timeout = new Promise<null>((resolve) => timers.push(setTimeout(() => resolve(null), options.timeoutMs)));
+    // Once the owner is asked to tap a notification, give them at least `userResponseMs` from that
+    // moment, even if that runs past the normal timeout (never beyond two minutes in total).
+    let deadline = started + options.timeoutMs;
+    let wake: (() => void) | null = null;
+    const pendingRequest = this.pending.get(requestId);
+    if (pendingRequest) {
+      pendingRequest.onUserPrompt = () => {
+        const extended = Math.min(Date.now() + options.userResponseMs, started + 120_000);
+        if (extended > deadline) {
+          deadline = extended;
+          log(`request ${requestId} waiting for the owner until ${new Date(deadline).toISOString()}`);
+          wake?.();
+        }
+      };
+    }
+    const timeout = new Promise<null>((resolve) => {
+      const arm = () => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return resolve(null);
+        const timer = setTimeout(arm, remaining);
+        timers.push(timer);
+        wake = () => {
+          clearTimeout(timer);
+          arm();
+        };
+      };
+      arm();
+    });
     const result = await Promise.race([settled, timeout]);
     timers.forEach(clearTimeout);
 
@@ -454,7 +487,7 @@ export class DeviceHub {
       code: waitingOnUser ? "awaiting_user" : "timeout",
       message: waitingOnUser
         ? `The device asked its owner to share their location via a notification (${request?.stateMessage ?? "location access needs approval"}). Once they tap it, the fresh location becomes available via get_last_known_location.`
-        : `The device did not answer within ${Math.round(options.timeoutMs / 1000)}s. If the owner opens the app or taps the notification later, the location will be available via get_last_known_location.`,
+        : `The device did not answer within ${Math.round((Date.now() - started) / 1000)}s. If the owner opens the app or taps the notification later, the location will be available via get_last_known_location.`,
       deliveries,
       lastKnown: this.locations.get(device.id),
     };

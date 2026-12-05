@@ -55,7 +55,8 @@ function describeFix(fix: LocationFix) {
     country: fix.address?.country,
     timestamp: fix.timestamp,
     age_seconds: ageSeconds,
-    maps_url: `https://maps.apple.com/?ll=${fix.latitude},${fix.longitude}&q=Current%20Location`,
+    apple_maps_url: `https://maps.apple.com/?ll=${fix.latitude},${fix.longitude}&q=Current%20Location`,
+    google_maps_url: `https://www.google.com/maps/search/?api=1&query=${fix.latitude},${fix.longitude}`,
   };
 }
 
@@ -138,7 +139,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       name: "get_current_location",
       title: "Get current location",
       description:
-        "Asks the user's iPhone for its current location and waits for a fresh fix (usually a few seconds). Returns latitude, longitude, accuracy, a human-readable address when available, and an Apple Maps link. If the phone cannot be reached, the last known location is returned with its age.",
+        "Asks the user's iPhone for its current location and waits for a fresh fix (usually a few seconds). Returns latitude, longitude, accuracy, a human-readable address when available, and Apple Maps and Google Maps links. If the phone can't answer on its own, its owner gets a notification and the call waits for them to tap it. If the phone cannot be reached, the last known location is returned with its age.",
       inputSchema: {
         type: "object",
         properties: {
@@ -152,7 +153,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
             type: "number",
             minimum: 5,
             maximum: 120,
-            description: `How long to wait for the phone. Default ${config.defaultTimeoutMs / 1000}.`,
+            description: `How long to wait for the phone. Default ${config.defaultTimeoutMs / 1000}. If the owner is asked to tap a notification, the wait is extended to give them at least ${config.userResponseMs / 1000}s.`,
           },
         },
         additionalProperties: false,
@@ -163,7 +164,11 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
         if (!device) return noDevice(args?.device);
         const timeoutSeconds = Math.min(Math.max(Number(args?.timeout_seconds ?? config.defaultTimeoutMs / 1000), 5), 120);
         const maxAgeSeconds = Math.max(Number(args?.max_age_seconds ?? 0), 0);
-        const outcome = await hub.requestLocation(device, { timeoutMs: timeoutSeconds * 1000, maxAgeMs: maxAgeSeconds * 1000 });
+        const outcome = await hub.requestLocation(device, {
+          timeoutMs: timeoutSeconds * 1000,
+          maxAgeMs: maxAgeSeconds * 1000,
+          userResponseMs: config.userResponseMs,
+        });
         return outcomeResult(outcome);
       },
     },

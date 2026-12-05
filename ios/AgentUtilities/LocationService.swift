@@ -64,6 +64,7 @@ final class LocationService: NSObject, ObservableObject {
     /// Significant-change monitoring: low power, no Dynamic Island indicator, and it relaunches the app after it moves.
     private var isPassiveMonitoring = false
     private var wantsAlwaysUpgrade = false
+    private var authorizationWaiters: [CheckedContinuation<Void, Never>] = []
 
     private struct Waiter {
         let continuation: CheckedContinuation<CLLocation, Error>
@@ -117,11 +118,31 @@ final class LocationService: NSObject, ObservableObject {
         }
     }
 
+    /// Waits until the user answers the location permission prompt (or the timeout passes).
+    func waitForAuthorizationDecision(timeout: TimeInterval) async {
+        guard manager.authorizationStatus == .notDetermined else { return }
+        await withCheckedContinuation { continuation in
+            authorizationWaiters.append(continuation)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(timeout))
+                self?.resumeAuthorizationWaiters()
+            }
+        }
+    }
+
+    private func resumeAuthorizationWaiters() {
+        let waiters = authorizationWaiters
+        authorizationWaiters.removeAll()
+        waiters.forEach { $0.resume() }
+    }
+
     // MARK: Background monitoring
 
-    /// The app deliberately avoids a continuous background location session: that keeps the location
-    /// indicator in the Dynamic Island on permanently. Instead, agent requests wake the app with a push,
-    /// it takes one quick fix, and significant-change monitoring keeps the last known location fresh.
+    /// The app deliberately avoids any always-on location service: a continuous session or
+    /// significant-change monitoring keeps the location arrow showing even while the app isn't running.
+    /// Agent requests wake the app with a push instead, and it takes one quick fix. Significant-change
+    /// monitoring is only used if the owner opts in, and is explicitly unregistered otherwise (iOS keeps
+    /// it registered across launches until the app stops it).
     func applyMode() {
         let wantsBackground = AppSettings.sharingEnabled && AppSettings.backgroundEnabled && isAuthorized
         DiagnosticsLog.log("applyMode monitoring=\(wantsBackground) auth=\(authorizationDescription) sharing=\(AppSettings.sharingEnabled)")
@@ -272,6 +293,9 @@ extension LocationService: CLLocationManagerDelegate {
             if status == .authorizedWhenInUse, self.wantsAlwaysUpgrade {
                 self.wantsAlwaysUpgrade = false
                 manager.requestAlwaysAuthorization()
+            }
+            if status != .notDetermined {
+                self.resumeAuthorizationWaiters()
             }
             if status == .denied || status == .restricted {
                 self.failAll(with: status == .denied ? LocationError.denied : LocationError.restricted)

@@ -12,8 +12,8 @@
 
 ## Background behaviour
 
-- Do **not** add a continuous background location session or a `CLBackgroundActivitySession`. Either one keeps the app resident, but the user explicitly does not want the permanent location indicator in the Dynamic Island. (Without them iOS suspends the app about 10 s after backgrounding; that is expected.)
-- Background reachability comes from silent pushes. The app takes one fix with `allowsBackgroundLocationUpdates` on only while a request is waiting (Always access, `showsBackgroundLocationIndicator = false`), then stops. Significant-change monitoring keeps the last known location fresh and relaunches the app. This matches the original native Family app (`~/GitHub/family`, commit `875fe8a`).
+- Do **not** add any always-on location service: no continuous background session, no `CLBackgroundActivitySession`, and no significant-change monitoring by default. The user explicitly does not want the location arrow showing permanently, and each of these keeps it on (significant-change monitoring even while the app isn't running). iOS suspends the app about 10 s after backgrounding; that is expected.
+- Background reachability comes from silent pushes. The app takes one fix with `allowsBackgroundLocationUpdates` on only while a request is waiting (Always access, `showsBackgroundLocationIndicator = false`), then stops. Significant-change monitoring is opt-in only (Settings → Update location in the background, key `backgroundUpdatesEnabled`, default off), and `applyMode()` explicitly unregisters it otherwise, because iOS keeps it registered across launches.
 - Silent pushes relaunch the app even after a system termination. On relaunch, significant-change monitoring first delivers iOS's *cached* location, which can be hours old. The server only lets fixes taken after a request started answer that request. User force-quits block silent pushes entirely; the server's follow-up alert push covers that case.
 - Diagnostics: `DiagnosticsLog.log(...)` writes to `Library/Logs/agent-utilities.log` in the app container (see README for the `devicectl` copy command).
 

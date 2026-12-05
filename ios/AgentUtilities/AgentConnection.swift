@@ -318,9 +318,20 @@ final class AgentConnection: NSObject, ObservableObject {
             Notifier.postApprovalNeeded(requestID: id, reason: "Location access is off — tap to fix it.")
             return
         case .notDetermined:
-            await awaitUser(id, reason: "Tap to allow location access.", detail: "location permission has not been granted yet")
-            if isActive { service.requestAuthorization() }
-            return
+            guard isActive else {
+                await awaitUser(id, reason: "Tap to allow location access.", detail: "location permission has not been granted yet")
+                return
+            }
+            // The app is open (e.g. the owner tapped the notification): ask now and continue once they choose.
+            await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": "waiting for the owner to allow location access"])
+            service.requestAuthorization()
+            await service.waitForAuthorizationDecision(timeout: 60)
+            guard service.isAuthorized else {
+                completed.insert(id)
+                await send(["type": "location_error", "requestId": id, "code": "denied",
+                            "message": "The owner did not allow location access."])
+                return
+            }
         default:
             break
         }

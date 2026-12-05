@@ -89,9 +89,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
         guard userInfo["kind"] as? String == "location_request" else { return }
-        if LocationService.shared.authorization == .notDetermined {
-            LocationService.shared.requestAuthorization()
-        }
         await AgentConnection.shared.wake()
     }
 }

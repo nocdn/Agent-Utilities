@@ -3,7 +3,8 @@ import UIKit
 
 enum SettingsKey {
     static let sharingEnabled = "sharingEnabled"
-    static let backgroundEnabled = "backgroundEnabled"
+    /// Renamed from "backgroundEnabled" so existing installs start with background monitoring off.
+    static let backgroundEnabled = "backgroundUpdatesEnabled"
     static let notifyOnRequest = "notifyOnRequest"
     static let serverURL = "serverURL"
     static let authToken = "authToken"
@@ -14,7 +15,7 @@ enum AppSettings {
     static let defaults = UserDefaults.standard
 
     static var sharingEnabled: Bool { defaults.bool(forKey: SettingsKey.sharingEnabled) }
-    static var backgroundEnabled: Bool { defaults.object(forKey: SettingsKey.backgroundEnabled) as? Bool ?? true }
+    static var backgroundEnabled: Bool { defaults.bool(forKey: SettingsKey.backgroundEnabled) }
     static var notifyOnRequest: Bool { defaults.bool(forKey: SettingsKey.notifyOnRequest) }
     static var authToken: String { defaults.string(forKey: SettingsKey.authToken)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 

@@ -54,7 +54,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage(SettingsKey.sharingEnabled) private var sharingEnabled = false
-    @AppStorage(SettingsKey.backgroundEnabled) private var backgroundEnabled = true
+    @AppStorage(SettingsKey.backgroundEnabled) private var backgroundEnabled = false
     @AppStorage(SettingsKey.notifyOnRequest) private var notifyOnRequest = false
     @AppStorage(SettingsKey.serverURL) private var serverURL = ""
     @AppStorage(SettingsKey.authToken) private var authToken = ""
@@ -82,7 +82,7 @@ struct SettingsView: View {
                     Toggle(isOn: $backgroundEnabled) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Update location in the background")
-                            Text("Send your location when you move a significant distance, so agents always have a recent position. Low power, with no constant location indicator.")
+                            Text("Send your location whenever you move a significant distance, so agents have a recent position without waking the phone. iOS shows the location arrow while this is on.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

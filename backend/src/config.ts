@@ -22,6 +22,8 @@ export interface Config {
   apns: ApnsConfig | null;
   /** Default time an MCP tool waits for the phone to answer. */
   defaultTimeoutMs: number;
+  /** Minimum time to wait after the owner is asked (via notification) to share their location. */
+  userResponseMs: number;
 }
 
 function env(name: string): string | undefined {
@@ -71,5 +73,6 @@ export function loadConfig(): Config {
     ...resolveAuthToken(dataDir),
     apns: resolveApns(),
     defaultTimeoutMs: Math.min(Math.max(timeoutSeconds, 5), 120) * 1000,
+    userResponseMs: Math.min(Math.max(Number(env("USER_RESPONSE_SECONDS") ?? 30), 10), 110) * 1000,
   };
 }
