@@ -1,12 +1,15 @@
 import Foundation
 import os
 
-/// Appends timestamped lines to Library/Logs/agent-utilities.log (trimmed to ~1 MB) so background
-/// behaviour can be inspected later: Settings → Export Logs, or
-/// `xcrun devicectl device copy from --domain-type appDataContainer --domain-identifier bartoszbak.org.agent-utilities --source Library/Logs/agent-utilities.log`.
+/// Appends timestamped lines to Library/Logs/agent-utilities.log in the app group container (trimmed to
+/// ~1 MB), shared by the app and its notification extension, so background behaviour can be inspected
+/// later: Settings → Export Logs, or
+/// `xcrun devicectl device copy from --domain-type appGroupDataContainer --domain-identifier group.bartoszbak.org.agent-utilities --source Library/Logs/agent-utilities.log`.
 enum DiagnosticsLog {
     static let fileURL: URL = {
-        let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appending(path: "Logs")
+        let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?.appending(path: "Library")
+            ?? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let directory = base.appending(path: "Logs")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appending(path: "agent-utilities.log")
     }()
@@ -17,7 +20,8 @@ enum DiagnosticsLog {
 
     static func log(_ message: String) {
         logger.info("\(message, privacy: .public)")
-        let line = "\(Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))) \(message)\n"
+        let process = isMainApp ? "" : "[nse] "
+        let line = "\(Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))) \(process)\(message)\n"
         queue.async {
             guard let data = line.data(using: .utf8) else { return }
             if let handle = try? FileHandle(forWritingTo: fileURL) {

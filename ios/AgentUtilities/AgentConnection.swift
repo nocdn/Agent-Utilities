@@ -201,15 +201,11 @@ final class AgentConnection: NSObject, ObservableObject {
 
     private func handle(_ message: [String: Any]) {
         switch message["type"] as? String {
-        case "location_request":
-            if let id = message["requestId"] as? String {
-                Task { await handleLocationRequest(id: id) }
-            }
+        case "location_request", "command":
+            Task { await handleRequest(message) }
         case "welcome":
             for request in message["pending"] as? [[String: Any]] ?? [] {
-                if let id = request["requestId"] as? String {
-                    Task { await handleLocationRequest(id: id) }
-                }
+                Task { await handleRequest(request) }
             }
         case "ping":
             Task { await send(["type": "pong"]) }
@@ -235,22 +231,9 @@ final class AgentConnection: NSObject, ObservableObject {
             }
         }
 
-        guard let base = AppSettings.serverURL else { return false }
-        var request = URLRequest(url: base.appending(path: "api/device/messages"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 15
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
-        var payload = message
-        payload["deviceId"] = AppSettings.deviceID
-        request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            logger.error("HTTP send failed: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
+        // Results are retried: losing one means the agent times out although the work was done.
+        let isResult = ["location", "command_result", "location_error"].contains(message["type"] as? String ?? "")
+        return await DeviceAPI.post(message, attempts: isResult && message["requestId"] != nil ? 3 : 1)
     }
 
     func sendStatus() async {
@@ -265,6 +248,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 "platform": "iOS",
                 "systemVersion": UIDevice.current.systemVersion,
                 "appVersion": DeviceInfo.appVersion,
+                "timeZone": TimeZone.current.identifier,
             ],
             "battery": DeviceInfo.battery,
             "permissions": [
@@ -273,6 +257,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 "sharingEnabled": AppSettings.sharingEnabled,
                 "backgroundEnabled": AppSettings.backgroundEnabled,
                 "notificationsAuthorized": await Notifier.isAuthorized(),
+                "features": CommandExecutor.features(),
             ],
         ]
         if let pushToken {
@@ -282,20 +267,71 @@ final class AgentConnection: NSObject, ObservableObject {
     }
 
     private func answerPendingRequests() async {
-        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false,
-              var components = URLComponents(url: base.appending(path: "api/device/pending"), resolvingAgainstBaseURL: false) else { return }
-        components.queryItems = [URLQueryItem(name: "deviceId", value: AppSettings.deviceID)]
-        guard let url = components.url else { return }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pending = json["pending"] as? [[String: Any]] else { return }
-        for item in pending {
-            if let id = item["requestId"] as? String {
-                await handleLocationRequest(id: id)
+        guard AppSettings.isServerConfigured else { return }
+        for item in await DeviceAPI.pending() {
+            await handleRequest(item)
+        }
+    }
+
+    /// Entry point for a request from any channel: socket, push payload or the pending list.
+    func handleRequest(_ message: [String: Any]) async {
+        guard let id = message["requestId"] as? String else { return }
+        let type = message["type"] as? String ?? message["kind"] as? String
+        if type == "location_request" {
+            await handleLocationRequest(id: id)
+        } else if type == "command" {
+            if let command = message["command"] as? String, let params = message["params"] as? [String: Any] {
+                await handleCommand(id: id, command: command, params: params)
+            } else {
+                // The push left out oversized parameters; fetch the full request.
+                await answerPendingRequests()
             }
+        }
+    }
+
+    // MARK: Commands (reminders, contacts, motion, device status)
+
+    func handleCommand(id: String, command: String, params: [String: Any]) async {
+        guard inFlight.contains(id) == false, completed.contains(id) == false else { return }
+        inFlight.insert(id)
+        defer { inFlight.remove(id) }
+        guard RequestClaims.claim(id) else {
+            DiagnosticsLog.log("command \(id.prefix(8)) \(command) already handled by the extension")
+            return
+        }
+        let application = UIApplication.shared
+        let backgroundTask = application.beginBackgroundTask(withName: "Command")
+        defer { if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) } }
+        let isActive = application.applicationState == .active
+        DiagnosticsLog.log("command \(id.prefix(8)) \(command) state=\(application.applicationState.rawValue)")
+        lastRequestAt = Date()
+        await send(["type": "request_state", "requestId": id, "state": "running"])
+
+        do {
+            let result = try await CommandExecutor.run(command, params: params, interactive: isActive)
+            let summary = CommandExecutor.summary(command, params: params, result: result)
+            RequestClaims.finish(id, summary: summary)
+            completed.insert(id)
+            let delivered = await send(["type": "command_result", "requestId": id, "ok": true, "result": result])
+            DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
+            Notifier.clearRequestNotification(id)
+            if AppSettings.notifyOnRequest, isActive == false { Notifier.postReceipt(summary, thread: "agent-receipts") }
+            Task { await sendStatus() }
+        } catch {
+            let failure = CommandError.wrap(error)
+            if failure.code == "permission_needed" {
+                // iOS only shows permission prompts in the foreground: ask the owner to open the app.
+                RequestClaims.release(id)
+                Notifier.postCommandPrompt(requestID: id, text: CommandExecutor.prompt(command, params: params, error: failure))
+                await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": failure.message])
+                DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
+                return
+            }
+            RequestClaims.finish(id, summary: .init(title: "Agent request failed", body: failure.message))
+            completed.insert(id)
+            await send(["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]])
+            DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code) \(failure.message)")
+            Notifier.clearRequestNotification(id)
         }
     }
 
@@ -359,6 +395,7 @@ final class AgentConnection: NSObject, ObservableObject {
             if delivered {
                 completed.insert(id)
                 Notifier.clearApprovalNotifications()
+                Notifier.clearRequestNotification(id)
                 if AppSettings.notifyOnRequest { Notifier.postShared(address: address?.short ?? address?.city) }
             }
         } catch let error as LocationError where error == .denied || error == .restricted {

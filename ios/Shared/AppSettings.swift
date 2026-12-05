@@ -9,14 +9,43 @@ enum SettingsKey {
     static let serverURL = "serverURL"
     static let authToken = "authToken"
     static let deviceID = "deviceID"
+    static let remindersEnabled = "remindersEnabled"
+    static let contactsEnabled = "contactsEnabled"
+    static let motionEnabled = "motionEnabled"
+
+    /// Everything the app stored in `UserDefaults.standard` before settings moved to the app group.
+    static let migrated = [sharingEnabled, backgroundEnabled, notifyOnRequest, serverURL, authToken, deviceID]
 }
 
+/// Shared with the notification service extension.
+let appGroupIdentifier = "group.bartoszbak.org.agent-utilities"
+
+/// Whether this code is running in the app itself rather than an extension.
+let isMainApp = Bundle.main.bundleURL.pathExtension == "app"
+
 enum AppSettings {
-    static let defaults = UserDefaults.standard
+    /// Settings live in the app group so the notification service extension can reach the server too.
+    static let defaults: UserDefaults = {
+        guard let group = UserDefaults(suiteName: appGroupIdentifier) else { return .standard }
+        // One-time copy from the app's own defaults (only the app can see those, so never from the extension).
+        if isMainApp, group.bool(forKey: "migratedToAppGroup") == false {
+            for key in SettingsKey.migrated {
+                if let value = UserDefaults.standard.object(forKey: key), group.object(forKey: key) == nil {
+                    group.set(value, forKey: key)
+                }
+            }
+            group.set(true, forKey: "migratedToAppGroup")
+        }
+        return group
+    }()
 
     static var sharingEnabled: Bool { defaults.bool(forKey: SettingsKey.sharingEnabled) }
     static var backgroundEnabled: Bool { defaults.bool(forKey: SettingsKey.backgroundEnabled) }
     static var notifyOnRequest: Bool { defaults.bool(forKey: SettingsKey.notifyOnRequest) }
+    /// Agent features default to on: iOS's own permission prompt is the real gate.
+    static var remindersEnabled: Bool { defaults.object(forKey: SettingsKey.remindersEnabled) as? Bool ?? true }
+    static var contactsEnabled: Bool { defaults.object(forKey: SettingsKey.contactsEnabled) as? Bool ?? true }
+    static var motionEnabled: Bool { defaults.object(forKey: SettingsKey.motionEnabled) as? Bool ?? true }
     static var authToken: String { defaults.string(forKey: SettingsKey.authToken)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
     /// The backend base URL, normalised (scheme added, trailing slash removed).
@@ -33,6 +62,8 @@ enum AppSettings {
 
     /// A stable identifier for this install, used by the server to tell devices apart.
     static var deviceID: String {
+        // The extension must never mint its own id: the server would see a second device.
+        if isMainApp == false { return defaults.string(forKey: SettingsKey.deviceID) ?? "" }
         if let existing = defaults.string(forKey: SettingsKey.deviceID) { return existing }
         let created = UUID().uuidString
         defaults.set(created, forKey: SettingsKey.deviceID)

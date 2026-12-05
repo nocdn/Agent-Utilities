@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
-import type { Apns, ApnsEnvironment } from "./apns";
+import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 
 export interface DevicePermissions {
   /** notDetermined | restricted | denied | whenInUse | always */
@@ -11,6 +11,8 @@ export interface DevicePermissions {
   sharingEnabled?: boolean;
   backgroundEnabled?: boolean;
   notificationsAuthorized?: boolean;
+  /** Per-feature switches and permission states reported by the app, e.g. { reminders: "fullAccess" }. */
+  features?: Record<string, { enabled?: boolean; authorization?: string }>;
 }
 
 export interface DeviceRecord {
@@ -21,6 +23,7 @@ export interface DeviceRecord {
   systemVersion?: string;
   appVersion?: string;
   battery?: { level?: number; state?: string };
+  timeZone?: string;
   permissions: DevicePermissions;
   push?: { token: string; environment: ApnsEnvironment };
   lastSeenAt: string;
@@ -42,7 +45,33 @@ export interface LocationFix {
   receivedAt: string;
 }
 
-export type RequestState = "sent" | "acknowledged" | "locating" | "awaiting_user";
+export type RequestState = "sent" | "acknowledged" | "locating" | "running" | "awaiting_user";
+export type RequestKind = "location" | "command";
+
+interface Settlement {
+  location?: LocationFix;
+  result?: unknown;
+  error?: { code: string; message: string };
+}
+
+export type CommandOutcome =
+  | { status: "ok"; result: unknown; deliveries: string[]; latencyMs: number }
+  | { status: "error" | "timeout" | "offline"; code: string; message: string; deliveries: string[]; latencyMs: number };
+
+export interface AgentNotification {
+  title: string;
+  body: string;
+  subtitle?: string;
+  /** passive | active | time_sensitive */
+  interruptionLevel?: "passive" | "active" | "time_sensitive";
+  sound?: boolean;
+  url?: string;
+  thread?: string;
+  /** Name shown as the sender (defaults to the title). */
+  sender?: string;
+  /** Avatar style for the notification icon (bell-a | bell-b). */
+  avatar?: string;
+}
 
 export type LocationOutcome =
   | { status: "ok"; device: DeviceRecord; location: LocationFix; cached: boolean; latencyMs: number; deliveries: string[] }
@@ -58,11 +87,14 @@ export type LocationOutcome =
 interface PendingRequest {
   id: string;
   deviceId: string;
+  kind: RequestKind;
+  command?: string;
+  params?: Record<string, unknown>;
   createdAt: number;
   state: RequestState;
   stateMessage?: string;
   settled: boolean;
-  resolve: (result: { location?: LocationFix; error?: { code: string; message: string } }) => void;
+  resolve: (result: Settlement) => void;
   /** Called when the owner is shown a notification and has to act; extends the wait. */
   onUserPrompt?: () => void;
 }
@@ -196,6 +228,17 @@ export class DeviceHub {
         }
         return { ok: true };
       }
+      case "command_result": {
+        if (message.requestId) {
+          this.settle(
+            message.requestId,
+            message.ok === false
+              ? { error: { code: String(message.error?.code ?? "failed"), message: String(message.error?.message ?? "The command failed") } }
+              : { result: message.result ?? null },
+          );
+        }
+        return { ok: true };
+      }
       case "request_state": {
         const request = this.pending.get(message.requestId);
         if (request && !request.settled) {
@@ -233,6 +276,7 @@ export class DeviceHub {
       systemVersion: info.systemVersion ?? existing?.systemVersion,
       appVersion: info.appVersion ?? existing?.appVersion,
       battery: message.battery ?? existing?.battery,
+      timeZone: info.timeZone ?? existing?.timeZone,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }
@@ -300,15 +344,21 @@ export class DeviceHub {
     }
   }
 
-  // MARK: Location requests
+  // MARK: Requests to the device
 
   pendingFor(deviceId: string) {
     return [...this.pending.values()]
       .filter((r) => r.deviceId === deviceId && !r.settled)
-      .map((r) => ({ type: "location_request", requestId: r.id, createdAt: new Date(r.createdAt).toISOString() }));
+      .map((r) => ({ ...this.requestMessage(r), createdAt: new Date(r.createdAt).toISOString() }));
   }
 
-  private settle(requestId: string, result: Parameters<PendingRequest["resolve"]>[0]) {
+  private requestMessage(request: PendingRequest): Record<string, unknown> {
+    return request.kind === "location"
+      ? { type: "location_request", requestId: request.id }
+      : { type: "command", requestId: request.id, command: request.command, params: request.params ?? {} };
+  }
+
+  private settle(requestId: string, result: Settlement) {
     const request = this.pending.get(requestId);
     if (!request || request.settled) return;
     request.settled = true;
@@ -322,43 +372,133 @@ export class DeviceHub {
     }
   }
 
-  private async push(device: DeviceRecord, kind: "background" | "alert", requestId: string): Promise<string | null> {
+  private handleFailedPush(device: DeviceRecord, result: PushResult) {
+    if (!result.ok && (result.reason === "BadDeviceToken" || result.reason === "Unregistered")) {
+      device.push = undefined;
+      this.scheduleSave();
+    }
+  }
+
+  private async push(device: DeviceRecord, kind: "background" | "alert", request: PendingRequest): Promise<string | null> {
     if (!this.apns || !device.push) return null;
+    // The request travels inside the push so the app (or its notification extension) can act on it
+    // straight away. Oversized parameters are left out; the app then fetches them from /api/device/pending.
+    let body: Record<string, unknown> = { ...this.requestMessage(request), kind: request.kind === "location" ? "location_request" : "command" };
+    if (JSON.stringify(body).length > 3_000) body = { ...body, params: undefined, fetch: true };
+    const alert = alertText(request);
     const payload =
       kind === "background"
-        ? { aps: { "content-available": 1 }, requestId, kind: "location_request" }
+        ? { aps: { "content-available": 1 }, ...body }
         : {
             aps: {
-              alert: { title: "Location requested", body: "An agent wants your current location. Tap to share it." },
+              alert,
               sound: "default",
               "content-available": 1,
-              "thread-id": "location-requests",
+              "mutable-content": 1,
+              "thread-id": request.kind === "location" ? "location-requests" : "agent-requests",
             },
-            requestId,
-            kind: "location_request",
+            ...body,
           };
     const result = await this.apns.send(device.push.token, device.push.environment, payload, {
       pushType: kind,
       priority: kind === "background" ? 5 : 10,
       ttlSeconds: kind === "background" ? 60 : PENDING_RETENTION_MS / 1000,
-      collapseId: kind === "alert" ? "location-request" : undefined,
+      collapseId: kind === "alert" ? `request-${request.id}`.slice(0, 64) : undefined,
     });
-    log(`${kind} push to ${device.name}: ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
-    if (!result.ok && (result.reason === "BadDeviceToken" || result.reason === "Unregistered")) {
-      device.push = undefined;
-      this.scheduleSave();
-    }
+    log(`${kind} push to ${device.name} (${request.command ?? request.kind}): ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
+    this.handleFailedPush(device, result);
     return result.ok ? `${kind}_push` : null;
+  }
+
+  /**
+   * Delivers a request to the device and waits for its answer. Escalates from the WebSocket to a silent
+   * push (wakes the app) to a visible notification (handled by the notification extension, or tapped by
+   * the owner). Once the owner is asked to act, the wait is extended to give them time.
+   */
+  private async dispatch(
+    device: DeviceRecord,
+    spec: { kind: RequestKind; command?: string; params?: Record<string, unknown> },
+    options: { timeoutMs: number; userResponseMs: number },
+  ): Promise<{ settlement: Settlement | null; offline: boolean; deliveries: string[]; latencyMs: number; request: PendingRequest }> {
+    const started = Date.now();
+    const requestId = crypto.randomUUID();
+    const deliveries: string[] = [];
+    let request!: PendingRequest;
+    const settled = new Promise<Settlement>((resolve) => {
+      request = { id: requestId, deviceId: device.id, createdAt: started, state: "sent", settled: false, resolve, ...spec };
+      this.pending.set(requestId, request);
+    });
+
+    const socket = this.sockets.get(device.id);
+    if (socket) {
+      socket.send(JSON.stringify(this.requestMessage(request)));
+      deliveries.push("websocket");
+    }
+
+    const canPush = Boolean(this.apns && device.push);
+    if (!socket && !canPush) {
+      request.settled = true;
+      return { settlement: null, offline: true, deliveries, latencyMs: 0, request };
+    }
+
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    if (canPush) {
+      const silentDelay = socket ? 4_000 : 0;
+      const isWaiting = () => !request.settled && request.state === "sent";
+      timers.push(
+        setTimeout(async () => {
+          if (!isWaiting()) return;
+          const sent = await this.push(device, "background", request);
+          if (sent) deliveries.push(sent);
+        }, silentDelay),
+      );
+      timers.push(
+        setTimeout(async () => {
+          if (!isWaiting()) return;
+          const sent = await this.push(device, "alert", request);
+          if (sent) {
+            deliveries.push(sent);
+            request.onUserPrompt?.();
+          }
+        }, silentDelay + 6_000),
+      );
+    }
+
+    let deadline = started + options.timeoutMs;
+    let wake: (() => void) | null = null;
+    request.onUserPrompt = () => {
+      const extended = Math.min(Date.now() + options.userResponseMs, started + 120_000);
+      if (extended > deadline) {
+        deadline = extended;
+        log(`request ${requestId} waiting for the owner until ${new Date(deadline).toISOString()}`);
+        wake?.();
+      }
+    };
+    const timeout = new Promise<null>((resolve) => {
+      const arm = () => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) return resolve(null);
+        const timer = setTimeout(arm, remaining);
+        timers.push(timer);
+        wake = () => {
+          clearTimeout(timer);
+          arm();
+        };
+      };
+      arm();
+    });
+    const settlement = await Promise.race([settled, timeout]);
+    timers.forEach(clearTimeout);
+    return { settlement, offline: false, deliveries, latencyMs: Date.now() - started, request };
   }
 
   async requestLocation(
     device: DeviceRecord,
     options: { timeoutMs: number; maxAgeMs: number; userResponseMs: number },
   ): Promise<LocationOutcome> {
-    const started = Date.now();
     const lastKnown = this.locations.get(device.id);
 
-    if (options.maxAgeMs > 0 && lastKnown && started - Date.parse(lastKnown.timestamp) <= options.maxAgeMs) {
+    if (options.maxAgeMs > 0 && lastKnown && Date.now() - Date.parse(lastKnown.timestamp) <= options.maxAgeMs) {
       return { status: "ok", device, location: lastKnown, cached: true, latencyMs: 0, deliveries: ["cache"] };
     }
 
@@ -373,28 +513,9 @@ export class DeviceHub {
       };
     }
 
-    const requestId = crypto.randomUUID();
-    const deliveries: string[] = [];
-    const settled = new Promise<Parameters<PendingRequest["resolve"]>[0]>((resolve) => {
-      this.pending.set(requestId, {
-        id: requestId,
-        deviceId: device.id,
-        createdAt: started,
-        state: "sent",
-        settled: false,
-        resolve,
-      });
-    });
+    const { settlement, offline, deliveries, latencyMs, request } = await this.dispatch(device, { kind: "location" }, options);
 
-    const socket = this.sockets.get(device.id);
-    if (socket) {
-      socket.send(JSON.stringify({ type: "location_request", requestId }));
-      deliveries.push("websocket");
-    }
-
-    const canPush = Boolean(this.apns && device.push);
-    if (!socket && !canPush) {
-      this.pending.get(requestId)!.settled = true;
+    if (offline) {
       return {
         status: "offline",
         device,
@@ -405,93 +526,114 @@ export class DeviceHub {
         lastKnown,
       };
     }
-
-    // Escalate: socket first, then a silent push to wake the app, then a visible notification
-    // the user can tap if iOS refused to wake the app (e.g. after it was force-quit).
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    if (canPush) {
-      const silentDelay = socket ? 4_000 : 0;
-      const isWaiting = () => {
-        const request = this.pending.get(requestId);
-        return request && !request.settled && request.state === "sent";
-      };
-      timers.push(
-        setTimeout(async () => {
-          if (!isWaiting()) return;
-          const sent = await this.push(device, "background", requestId);
-          if (sent) deliveries.push(sent);
-        }, silentDelay),
-      );
-      timers.push(
-        setTimeout(async () => {
-          if (!isWaiting()) return;
-          const sent = await this.push(device, "alert", requestId);
-          if (sent) {
-            deliveries.push(sent);
-            this.pending.get(requestId)?.onUserPrompt?.();
-          }
-        }, silentDelay + 7_000),
-      );
+    if (settlement?.location) {
+      return { status: "ok", device, location: settlement.location, cached: false, latencyMs, deliveries };
+    }
+    if (settlement?.error) {
+      return { status: "error", device, ...settlement.error, deliveries, lastKnown: this.locations.get(device.id) };
     }
 
-    // Once the owner is asked to tap a notification, give them at least `userResponseMs` from that
-    // moment, even if that runs past the normal timeout (never beyond two minutes in total).
-    let deadline = started + options.timeoutMs;
-    let wake: (() => void) | null = null;
-    const pendingRequest = this.pending.get(requestId);
-    if (pendingRequest) {
-      pendingRequest.onUserPrompt = () => {
-        const extended = Math.min(Date.now() + options.userResponseMs, started + 120_000);
-        if (extended > deadline) {
-          deadline = extended;
-          log(`request ${requestId} waiting for the owner until ${new Date(deadline).toISOString()}`);
-          wake?.();
-        }
-      };
-    }
-    const timeout = new Promise<null>((resolve) => {
-      const arm = () => {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) return resolve(null);
-        const timer = setTimeout(arm, remaining);
-        timers.push(timer);
-        wake = () => {
-          clearTimeout(timer);
-          arm();
-        };
-      };
-      arm();
-    });
-    const result = await Promise.race([settled, timeout]);
-    timers.forEach(clearTimeout);
-
-    if (result?.location) {
-      return {
-        status: "ok",
-        device,
-        location: result.location,
-        cached: false,
-        latencyMs: Date.now() - started,
-        deliveries,
-      };
-    }
-    if (result?.error) {
-      return { status: "error", device, ...result.error, deliveries, lastKnown: this.locations.get(device.id) };
-    }
-
-    const request = this.pending.get(requestId);
-    const waitingOnUser = request?.state === "awaiting_user";
+    const waitingOnUser = request.state === "awaiting_user";
     return {
       status: "timeout",
       device,
       code: waitingOnUser ? "awaiting_user" : "timeout",
       message: waitingOnUser
-        ? `The device asked its owner to share their location via a notification (${request?.stateMessage ?? "location access needs approval"}). Once they tap it, the fresh location becomes available via get_last_known_location.`
-        : `The device did not answer within ${Math.round((Date.now() - started) / 1000)}s. If the owner opens the app or taps the notification later, the location will be available via get_last_known_location.`,
+        ? `The device asked its owner to share their location via a notification (${request.stateMessage ?? "location access needs approval"}). Once they tap it, the fresh location becomes available via get_last_known_location.`
+        : `The device did not answer within ${Math.round(latencyMs / 1000)}s. If the owner opens the app or taps the notification later, the location will be available via get_last_known_location.`,
       deliveries,
       lastKnown: this.locations.get(device.id),
     };
   }
+
+  /** Runs a command on the device (reminders, contacts, motion, device status…) and returns its result. */
+  async runCommand(
+    device: DeviceRecord,
+    command: string,
+    params: Record<string, unknown>,
+    options: { timeoutMs: number; userResponseMs: number },
+  ): Promise<CommandOutcome> {
+    const { settlement, offline, deliveries, latencyMs, request } = await this.dispatch(device, { kind: "command", command, params }, options);
+    if (offline) {
+      return {
+        status: "offline",
+        code: "offline",
+        message: "The device is not connected and push wake-ups are not configured, so it cannot be reached right now.",
+        deliveries,
+        latencyMs,
+      };
+    }
+    if (settlement?.error) return { status: "error", ...settlement.error, deliveries, latencyMs };
+    if (settlement) return { status: "ok", result: settlement.result, deliveries, latencyMs };
+
+    const waitingOnUser = request.state === "awaiting_user";
+    return {
+      status: "timeout",
+      code: waitingOnUser ? "awaiting_user" : "timeout",
+      message: waitingOnUser
+        ? `The device asked its owner to approve this via a notification (${request.stateMessage ?? "a permission is needed"}). It will run as soon as they tap it; check again shortly.`
+        : `The device did not answer within ${Math.round(latencyMs / 1000)}s. If the owner taps the notification, the command still runs.`,
+      deliveries,
+      latencyMs,
+    };
+  }
+
+  /** Shows a notification from an agent on the device. Doesn't need the app to be running. */
+  async sendNotification(device: DeviceRecord, notification: AgentNotification): Promise<PushResult & { reason?: string }> {
+    if (!this.apns) return { ok: false, status: 0, reason: "Push notifications are not configured on the server (APNS_* settings)." };
+    if (!device.push) return { ok: false, status: 0, reason: "This device has not registered for push notifications yet. Open the app once." };
+    const level = notification.interruptionLevel ?? "active";
+    const payload = {
+      aps: {
+        alert: { title: notification.title, subtitle: notification.subtitle, body: notification.body },
+        sound: notification.sound === false || level === "passive" ? undefined : "default",
+        "mutable-content": 1,
+        "interruption-level": level === "time_sensitive" ? "time-sensitive" : level,
+        "thread-id": notification.thread ?? "agent-messages",
+        "relevance-score": level === "time_sensitive" ? 1 : 0.5,
+      },
+      kind: "agent_message",
+      sender: notification.sender,
+      url: notification.url,
+      avatar: notification.avatar,
+    };
+    const result = await this.apns.send(device.push.token, device.push.environment, JSON.parse(JSON.stringify(payload)), {
+      pushType: "alert",
+      priority: level === "passive" ? 5 : 10,
+      ttlSeconds: 24 * 60 * 60,
+    });
+    log(`notification to ${device.name}: ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
+    this.handleFailedPush(device, result);
+    return result;
+  }
+}
+
+/** Text of the visible fallback notification for a request the app couldn't answer silently. */
+function alertText(request: PendingRequest): { title: string; body: string } {
+  if (request.kind === "location") {
+    return { title: "Location requested", body: "An agent wants your current location. Tap to share it." };
+  }
+  const p = (request.params ?? {}) as Record<string, unknown>;
+  const quoted = (value: unknown) => (typeof value === "string" && value ? ` “${value.slice(0, 80)}”` : "");
+  const actions: Record<string, string> = {
+    create_reminder: `add the reminder${quoted(p.title)}`,
+    create_reminders: `add ${Array.isArray(p.reminders) ? p.reminders.length : "some"} reminders`,
+    get_reminder: "read a reminder",
+    update_reminder_list: "change a reminder list",
+    delete_reminder_list: `delete the reminder list${quoted(p.list)}`,
+    update_reminder: "update a reminder",
+    complete_reminder: "complete a reminder",
+    delete_reminder: "delete a reminder",
+    list_reminders: "read your reminders",
+    list_reminder_lists: "read your reminder lists",
+    create_reminder_list: `create the reminder list${quoted(p.title)}`,
+    search_contacts: `look up${quoted(p.query) || " a contact"} in your contacts`,
+    get_motion_activity: "read your recent motion activity",
+    get_steps: "read your step count",
+    get_device_status: "check your phone's status",
+  };
+  const action = actions[request.command ?? ""] ?? "run a command";
+  return { title: "Agent request", body: `An agent wants to ${action}. Tap to continue.` };
 }
 
 export function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {

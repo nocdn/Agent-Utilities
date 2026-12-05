@@ -17,11 +17,19 @@ targets:
     platform: iOS
     sources:
       - AgentUtilities
+      - Shared
+    dependencies:
+      - target: NotificationService
+        embed: true
+        codeSign: true
     entitlements:
       path: AgentUtilities/AgentUtilities.entitlements
       properties:
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
+        com.apple.developer.usernotifications.communication: true
+        com.apple.security.application-groups:
+          - group.bartoszbak.org.agent-utilities
     info:
       path: AgentUtilities/Info.plist
       properties:
@@ -46,6 +54,12 @@ targets:
         NSLocationWhenInUseUsageDescription: Agent Utilities shares your location with the AI agents connected to your server, and only while location sharing is turned on.
         NSLocationAlwaysAndWhenInUseUsageDescription: Always access lets Agent Utilities answer your agents' location requests while the app is in the background.
         NSLocalNetworkUsageDescription: Agent Utilities connects to your self-hosted server, which may be on your local network.
+        NSRemindersFullAccessUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
+        NSRemindersUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
+        NSContactsUsageDescription: Agent Utilities lets the AI agents connected to your server look up people in your contacts.
+        NSMotionUsageDescription: Agent Utilities lets the AI agents connected to your server read your step count and motion activity.
+        NSUserActivityTypes:
+          - INSendMessageIntent
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         CFBundleURLTypes:
@@ -60,3 +74,33 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
         ENABLE_PREVIEWS: YES
+
+  NotificationService:
+    type: app-extension
+    platform: iOS
+    sources:
+      - NotificationService
+      - Shared
+    entitlements:
+      path: NotificationService/NotificationService.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.bartoszbak.org.agent-utilities
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Agent Utilities
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSRemindersFullAccessUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
+        NSRemindersUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
+        NSContactsUsageDescription: Agent Utilities lets the AI agents connected to your server look up people in your contacts.
+        NSMotionUsageDescription: Agent Utilities lets the AI agents connected to your server read your step count and motion activity.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_NAME: NotificationService
+        PRODUCT_BUNDLE_IDENTIFIER: bartoszbak.org.agent-utilities.NotificationService
+        TARGETED_DEVICE_FAMILY: "1,2"

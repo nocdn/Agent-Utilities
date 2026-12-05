@@ -1,5 +1,9 @@
+import Contacts
 import CoreLocation
+import CoreMotion
+import EventKit
 import SwiftUI
+import UserNotifications
 
 struct ContentView: View {
     @State private var isShowingSettings = false
@@ -15,16 +19,16 @@ struct ContentView: View {
                     Text("Agent Utilities")
                         .font(.largeTitle.bold())
 
-                    Text("Connect this iPhone to your own MCP server so AI agents can ask where you are. When a request comes in, the app takes a fresh location fix and sends it straight back to the agent.")
+                    Text("Connect this iPhone to your own MCP server so AI agents can work with it. Requests run on the phone itself and the answer goes straight back to the agent.")
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("Agents call get_current_location on your server.", systemImage: "server.rack")
-                    Label("Always access lets requests work while the app is closed.", systemImage: "location.fill.viewfinder")
-                    Label("You get a notification when a request needs your approval.", systemImage: "bell.badge")
+                    Label("Agents can ask for your current location, even while the app is closed.", systemImage: "location.fill")
+                    Label("Agents can add, update and complete your reminders.", systemImage: "checklist")
+                    Label("Agents can send notifications straight to your phone.", systemImage: "bell.badge")
                 }
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -53,11 +57,15 @@ struct ContentView: View {
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
-    @AppStorage(SettingsKey.sharingEnabled) private var sharingEnabled = false
-    @AppStorage(SettingsKey.backgroundEnabled) private var backgroundEnabled = false
-    @AppStorage(SettingsKey.notifyOnRequest) private var notifyOnRequest = false
-    @AppStorage(SettingsKey.serverURL) private var serverURL = ""
-    @AppStorage(SettingsKey.authToken) private var authToken = ""
+    @AppStorage(SettingsKey.sharingEnabled, store: AppSettings.defaults) private var sharingEnabled = false
+    @AppStorage(SettingsKey.backgroundEnabled, store: AppSettings.defaults) private var backgroundEnabled = false
+    @AppStorage(SettingsKey.notifyOnRequest, store: AppSettings.defaults) private var notifyOnRequest = false
+    @AppStorage(SettingsKey.serverURL, store: AppSettings.defaults) private var serverURL = ""
+    @AppStorage(SettingsKey.authToken, store: AppSettings.defaults) private var authToken = ""
+    @AppStorage(SettingsKey.remindersEnabled, store: AppSettings.defaults) private var remindersEnabled = true
+    @AppStorage(SettingsKey.contactsEnabled, store: AppSettings.defaults) private var contactsEnabled = true
+    @AppStorage(SettingsKey.motionEnabled, store: AppSettings.defaults) private var motionEnabled = true
+    @StateObject private var permissions = FeaturePermissions()
     @ObservedObject private var location = LocationService.shared
     @ObservedObject private var connection = AgentConnection.shared
     @State private var sendState: SendState = .idle
@@ -92,7 +100,7 @@ struct SettingsView: View {
                     Toggle(isOn: $notifyOnRequest) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Notify me on every request")
-                            Text("Show a notification each time an agent receives your location.")
+                            Text("Show a notification each time an agent receives your location or uses your reminders, contacts or activity.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -122,6 +130,28 @@ struct SettingsView: View {
                     Text("Location Access")
                 } footer: {
                     Text("Choose Always and turn on Precise Location so agents get an exact answer even while the app is closed.")
+                }
+
+                Section {
+                    featureToggle("Reminders", isOn: $remindersEnabled, detail: "Let agents read, add, change and complete reminders, including timed, repeating and location-based ones.", status: permissions.reminders, feature: .reminders)
+                    featureToggle("Contacts", isOn: $contactsEnabled, detail: "Let agents look up people's phone numbers, email addresses and addresses.", status: permissions.contacts, feature: .contacts)
+                    featureToggle("Motion & Fitness", isOn: $motionEnabled, detail: "Let agents read your step count and whether you're walking, driving or still.", status: permissions.motion, feature: .motion)
+
+                    LabeledContent("Notifications", value: permissions.notifications.label)
+                    if permissions.notifications == .notDetermined {
+                        Button {
+                            Task {
+                                await Notifier.requestAuthorization()
+                                await permissions.refresh()
+                            }
+                        } label: {
+                            Label("Allow Notifications", systemImage: "bell.badge")
+                        }
+                    }
+                } header: {
+                    Text("Agent Access")
+                } footer: {
+                    Text("Agents can send you notifications whenever notifications are allowed. Each feature also needs its iOS permission; turning one on asks for it.")
                 }
 
                 Section {
@@ -209,6 +239,13 @@ struct SettingsView: View {
             .onChange(of: notifyOnRequest) { _, enabled in
                 if enabled { Task { await Notifier.requestAuthorization() } }
             }
+            .onChange(of: remindersEnabled) { _, enabled in featureChanged(.reminders, enabled: enabled) }
+            .onChange(of: contactsEnabled) { _, enabled in featureChanged(.contacts, enabled: enabled) }
+            .onChange(of: motionEnabled) { _, enabled in featureChanged(.motion, enabled: enabled) }
+            .task { await permissions.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await permissions.refresh() }
+            }
             .onChange(of: serverURL) { _, _ in AgentConnection.shared.configurationChanged() }
             .onChange(of: authToken) { _, _ in AgentConnection.shared.configurationChanged() }
             .toolbar {
@@ -218,6 +255,43 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func featureToggle(_ title: String, isOn: Binding<Bool>, detail: String, status: FeaturePermissions.Status, feature: FeaturePermissions.Feature) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if isOn.wrappedValue, status != .allowed {
+                    Text(status == .notDetermined ? "Permission not granted yet." : "\(status.label) in iOS Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        if isOn.wrappedValue, status == .notDetermined {
+            Button {
+                Task { await permissions.request(feature) }
+            } label: {
+                Label("Allow \(title) Access", systemImage: "hand.raised")
+            }
+        } else if isOn.wrappedValue, status == .denied {
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            } label: {
+                Label("Open Settings", systemImage: "gear")
+            }
+        }
+    }
+
+    private func featureChanged(_ feature: FeaturePermissions.Feature, enabled: Bool) {
+        Task {
+            if enabled { await permissions.request(feature) }
+            await AgentConnection.shared.sendStatus()
         }
     }
 
@@ -242,6 +316,76 @@ struct SettingsView: View {
                 sendState = .failed((error as? LocationError)?.errorDescription ?? "Couldn't reach the server.")
             }
         }
+    }
+}
+
+/// iOS permission state of the agent features, for the Settings screen.
+@MainActor
+final class FeaturePermissions: ObservableObject {
+    enum Feature { case reminders, contacts, motion }
+
+    enum Status: Equatable {
+        case allowed, notDetermined, denied
+
+        var label: String {
+            switch self {
+            case .allowed: return "Allowed"
+            case .notDetermined: return "Not Set"
+            case .denied: return "Not Allowed"
+            }
+        }
+    }
+
+    @Published private(set) var reminders: Status = .notDetermined
+    @Published private(set) var contacts: Status = .notDetermined
+    @Published private(set) var motion: Status = .notDetermined
+    @Published private(set) var notifications: Status = .notDetermined
+
+    func refresh() async {
+        switch EKEventStore.authorizationStatus(for: .reminder) {
+        case .fullAccess: reminders = .allowed
+        case .notDetermined: reminders = .notDetermined
+        default: reminders = .denied
+        }
+        switch CNContactStore.authorizationStatus(for: .contacts) {
+        case .authorized, .limited: contacts = .allowed
+        case .notDetermined: contacts = .notDetermined
+        default: contacts = .denied
+        }
+        switch CMMotionActivityManager.authorizationStatus() {
+        case .authorized: motion = .allowed
+        case .notDetermined: motion = .notDetermined
+        default: motion = .denied
+        }
+        switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+        case .authorized, .provisional, .ephemeral: notifications = .allowed
+        case .notDetermined: notifications = .notDetermined
+        default: notifications = .denied
+        }
+    }
+
+    func request(_ feature: Feature) async {
+        switch feature {
+        case .reminders:
+            if EKEventStore.authorizationStatus(for: .reminder) == .notDetermined {
+                _ = try? await EKEventStore().requestFullAccessToReminders()
+            }
+        case .contacts:
+            if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+                _ = try? await CNContactStore().requestAccess(for: .contacts)
+            }
+        case .motion:
+            if CMMotionActivityManager.authorizationStatus() == .notDetermined {
+                // Core Motion has no explicit request API: the first query shows the prompt.
+                let manager = CMMotionActivityManager()
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    manager.queryActivityStarting(from: Date().addingTimeInterval(-60), to: Date(), to: .main) { _, _ in
+                        continuation.resume()
+                    }
+                }
+            }
+        }
+        await refresh()
     }
 }
 

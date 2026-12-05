@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
         // The app may be launched in the background by a significant location change or a push;
         // either way, bring the location session and the server connection back up.
+        RequestClaims.prune()
         LocationService.shared.applyMode()
         AgentConnection.shared.start()
         application.registerForRemoteNotifications()
@@ -57,23 +58,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         print("Push registration failed: \(error.localizedDescription)")
     }
 
-    /// Silent (and alert) pushes from the server wake the app to answer a location request.
+    /// Silent (and alert) pushes from the server wake the app to answer a location request or run a command.
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        guard userInfo["kind"] as? String == "location_request" else {
+        let kind = userInfo["kind"] as? String
+        guard kind == "location_request" || kind == "command" else {
             completionHandler(.noData)
             return
         }
-        let requestID = userInfo["requestId"] as? String
-        DiagnosticsLog.log("remote notification wake request=\(requestID?.prefix(8) ?? "-")")
+        DiagnosticsLog.log("remote notification wake \(kind ?? "") request=\((userInfo["requestId"] as? String)?.prefix(8) ?? "-")")
+        var message: [String: Any] = [:]
+        for (key, value) in userInfo { if let key = key as? String, key != "aps" { message[key] = value } }
+        message["type"] = kind
         Task {
             let connection = AgentConnection.shared
-            if let requestID {
-                await connection.handleLocationRequest(id: requestID)
-            }
+            await connection.handleRequest(message)
             await connection.wake()
             completionHandler(.newData)
         }
@@ -86,9 +88,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         [.banner, .list, .sound]
     }
 
+    @MainActor
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let userInfo = response.notification.request.content.userInfo
-        guard userInfo["kind"] as? String == "location_request" else { return }
-        await AgentConnection.shared.wake()
+        switch userInfo["kind"] as? String {
+        case "agent_message":
+            // A link the agent attached opens straight away (e.g. a web page or another app).
+            if let link = userInfo["url"] as? String, let url = URL(string: link) {
+                await UIApplication.shared.open(url)
+            }
+        case "location_request":
+            await AgentConnection.shared.wake()
+        case "command":
+            // Commands may need a permission prompt, which only works once the app is active; if it isn't yet,
+            // the scene becoming active runs wake() instead.
+            if UIApplication.shared.applicationState == .active { await AgentConnection.shared.wake() }
+        default:
+            break
+        }
     }
 }

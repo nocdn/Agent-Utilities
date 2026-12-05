@@ -1,8 +1,6 @@
 import UserNotifications
 
 enum Notifier {
-    static let requestCategory = "LOCATION_REQUEST"
-
     @discardableResult
     static func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
@@ -13,31 +11,53 @@ enum Notifier {
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
-    /// Asks the user to open the app so a waiting agent request can be answered.
+    /// Identifier shared with the server's fallback push for the same request (its `apns-collapse-id`),
+    /// so the app's own notification replaces it instead of adding a second one.
+    static func identifier(for requestID: String) -> String { String("request-\(requestID)".prefix(64)) }
+
+    /// Asks the user to open the app so a waiting location request can be answered.
     static func postApprovalNeeded(requestID: String, reason: String) {
         let content = UNMutableNotificationContent()
         content.title = "Location requested"
         content.body = "An agent wants your current location. \(reason)"
         content.sound = .default
-        content.categoryIdentifier = requestCategory
         content.threadIdentifier = "location-requests"
         content.interruptionLevel = .timeSensitive
         content.userInfo = ["requestId": requestID, "kind": "location_request"]
-        post(content, id: "location-request")
+        post(content, id: identifier(for: requestID))
     }
 
-    /// Informational notice that an agent just read the location.
-    static func postShared(address: String?) {
+    /// Asks the user to open the app so a waiting command can get the permission it needs.
+    static func postCommandPrompt(requestID: String, text: RequestClaims.Summary) {
         let content = UNMutableNotificationContent()
-        content.title = "Location shared"
-        content.body = address.map { "An agent received your location: \($0)." } ?? "An agent received your current location."
-        content.threadIdentifier = "location-shared"
-        post(content, id: "location-shared")
+        content.title = text.title
+        content.body = text.body
+        content.sound = .default
+        content.threadIdentifier = "agent-requests"
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = ["requestId": requestID, "kind": "command"]
+        post(content, id: identifier(for: requestID))
+    }
+
+    /// Informational receipt after an agent used something (Settings → Notify me on every request).
+    static func postReceipt(_ text: RequestClaims.Summary, thread: String) {
+        let content = UNMutableNotificationContent()
+        content.title = text.title
+        content.body = text.body
+        content.threadIdentifier = thread
+        post(content, id: "receipt-\(thread)")
+    }
+
+    static func postShared(address: String?) {
+        postReceipt(.init(title: "Location shared", body: address.map { "An agent received your location: \($0)." } ?? "An agent received your current location."), thread: "location-shared")
+    }
+
+    static func clearRequestNotification(_ requestID: String) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier(for: requestID)])
     }
 
     static func clearApprovalNotifications() {
         let center = UNUserNotificationCenter.current()
-        center.removeDeliveredNotifications(withIdentifiers: ["location-request"])
         center.getDeliveredNotifications { notifications in
             let ids = notifications
                 .filter { $0.request.content.threadIdentifier == "location-requests" }
@@ -47,7 +67,9 @@ enum Notifier {
     }
 
     private static func post(_ content: UNMutableNotificationContent, id: String) {
-        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        Task {
+            let styled = await CommunicationStyle.apply(to: content, sender: content.title)
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: styled, trigger: nil))
+        }
     }
 }

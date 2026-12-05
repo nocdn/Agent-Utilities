@@ -11,7 +11,12 @@ const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version
 
 const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (currently their iPhone) through the Agent Utilities app.
 Use get_current_location when you need to know where the user is right now — it asks the phone for a fresh GPS fix, which usually takes a few seconds.
-Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.`;
+Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
+Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
+Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
+Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
+Phone tools usually answer within a second or two. If the app needs the user (for example to grant a permission), they get a notification and the call waits for them; errors come back with a code such as permission_needed, denied, feature_disabled, not_found or invalid, plus a message to relay.
+Dates: use ISO 8601 with the user's UTC offset ('YYYY-MM-DD' for all-day); list_devices and get_device_status report the phone's time zone.`;
 
 interface JsonRpcRequest {
   jsonrpc: "2.0";
@@ -67,6 +72,7 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
     model: device.model,
     platform: device.platform,
     system_version: device.systemVersion,
+    time_zone: device.timeZone,
     app_version: device.appVersion,
     connected: hub.isConnected(device.id),
     push_wake_available: Boolean(device.push),
@@ -126,6 +132,241 @@ function noDevice(query?: string): ToolResult {
     },
     true,
   );
+}
+
+const reminderFields = {
+  notes: { type: "string", description: "Free-text notes." },
+  list: { type: "string", description: "Name or id of the reminder list. Defaults to the user's default list." },
+  due: {
+    type: "string",
+    description:
+      "Due date. Use 'YYYY-MM-DD' for an all-day reminder, or a full ISO 8601 date-time with the user's UTC offset (see list_devices time_zone), e.g. '2026-12-06T17:30:00+00:00'. Pass an empty string to remove the due date when updating.",
+  },
+  notify: {
+    type: "boolean",
+    description: "Alert the user at the due time (default true when the due date has a time). Ignored when `alarms` is given.",
+  },
+  priority: { type: "string", enum: ["none", "low", "medium", "high"] },
+  url: { type: "string", description: "A link attached to the reminder." },
+  alarms: {
+    type: "array",
+    description: "Explicit alerts. Each is either an absolute time or minutes before the due date. Replaces existing alarms when updating.",
+    items: {
+      type: "object",
+      properties: {
+        at: { type: "string", description: "ISO 8601 date-time with offset." },
+        minutes_before: { type: "number", description: "Minutes before the due date." },
+      },
+      additionalProperties: false,
+    },
+  },
+  location_alarm: {
+    type: "object",
+    description: "Remind the user when they arrive at or leave a place (needs location access).",
+    properties: {
+      latitude: { type: "number" },
+      longitude: { type: "number" },
+      radius_meters: { type: "number", description: "Default 150." },
+      trigger: { type: "string", enum: ["arriving", "leaving"] },
+      name: { type: "string", description: "Place name shown in the reminder, e.g. 'Home' or 'Tesco'." },
+    },
+    required: ["latitude", "longitude", "trigger"],
+    additionalProperties: false,
+  },
+  recurrence: {
+    type: "object",
+    description: "Repeat rule. Requires a due date.",
+    properties: {
+      frequency: { type: "string", enum: ["daily", "weekly", "monthly", "yearly"] },
+      interval: { type: "number", description: "Every N periods (default 1)." },
+      days_of_week: {
+        type: "array",
+        items: { type: "string", enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
+        description: "For weekly repeats on specific days.",
+      },
+      end_date: { type: "string", description: "Stop repeating after this date (YYYY-MM-DD)." },
+      count: { type: "number", description: "Stop after this many occurrences." },
+    },
+    required: ["frequency"],
+    additionalProperties: false,
+  },
+} as const;
+
+/** Tools that run on the phone itself through the Agent Utilities app. */
+function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<string, unknown>): Tool[] {
+  const define = (
+    name: string,
+    title: string,
+    description: string,
+    properties: Record<string, unknown>,
+    options: { required?: string[]; readOnly: boolean; destructive?: boolean },
+  ): Tool => ({
+    name,
+    title,
+    description,
+    inputSchema: {
+      type: "object",
+      properties: { ...properties, device: deviceProperty },
+      ...(options.required ? { required: options.required } : {}),
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: options.readOnly, destructiveHint: options.destructive ?? false, openWorldHint: false },
+    run: async (args) => {
+      const { device: deviceQuery, ...params } = args ?? {};
+      const device = hub.find(deviceQuery);
+      if (!device) return noDevice(deviceQuery);
+      console.log(new Date().toISOString(), "[mcp]", `command ${name}`);
+      const outcome = await hub.runCommand(device, name, params, {
+        timeoutMs: config.defaultTimeoutMs,
+        userResponseMs: config.userResponseMs,
+      });
+      if (outcome.status === "ok") {
+        const result = outcome.result && typeof outcome.result === "object" ? (outcome.result as Record<string, unknown>) : { result: outcome.result };
+        return jsonResult({ status: "ok", device: device.name, ...result });
+      }
+      return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message: outcome.message }, true);
+    },
+  });
+
+  const reminderId = { id: { type: "string", description: "Reminder id from list_reminders or create_reminder." } };
+
+  return [
+    define(
+      "list_reminder_lists",
+      "List reminder lists",
+      "Lists the user's Apple Reminders lists (name, id, colour, number of open reminders, and which is the default).",
+      {},
+      { readOnly: true },
+    ),
+    define(
+      "list_reminders",
+      "List reminders",
+      "Lists reminders from Apple Reminders on the user's iPhone. By default returns open (incomplete) reminders from all lists, soonest due first. Each reminder includes its id, list, title, notes, due date, priority, completion state, alarms and recurrence.",
+      {
+        list: { type: "string", description: "Only this list (name or id)." },
+        status: { type: "string", enum: ["incomplete", "completed", "all"], description: "Default incomplete." },
+        due_before: { type: "string", description: "Only reminders due before this ISO 8601 date/time." },
+        due_after: { type: "string", description: "Only reminders due after this ISO 8601 date/time." },
+        query: { type: "string", description: "Case-insensitive text to match in the title or notes." },
+        limit: { type: "number", description: "Maximum reminders to return (default 50, max 500)." },
+      },
+      { readOnly: true },
+    ),
+    define(
+      "create_reminder",
+      "Create reminder",
+      "Adds a reminder to Apple Reminders on the user's iPhone (syncs to their other Apple devices via iCloud). Supports due dates and times, alerts, location-based alerts (arriving/leaving a place), repeats, priority, notes, links and choosing the list.",
+      { title: { type: "string", description: "What to be reminded about." }, ...reminderFields },
+      { required: ["title"], readOnly: false },
+    ),
+    define(
+      "create_reminders",
+      "Create several reminders",
+      "Adds several reminders in one call, e.g. a shopping list or the steps of a plan. Each entry takes the same fields as create_reminder. They are validated first and saved together: if any entry is invalid, none are saved. Prefer this over repeated create_reminder calls.",
+      {
+        list: { type: "string", description: "Default list for entries that don't name one." },
+        reminders: {
+          type: "array",
+          minItems: 1,
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: { title: { type: "string" }, ...reminderFields },
+            required: ["title"],
+            additionalProperties: false,
+          },
+        },
+      },
+      { required: ["reminders"], readOnly: false },
+    ),
+    define("get_reminder", "Get reminder", "Returns one reminder with all its details.", reminderId, {
+      required: ["id"],
+      readOnly: true,
+    }),
+    define(
+      "update_reminder",
+      "Update reminder",
+      "Changes an existing reminder. Only the fields you pass are changed. Set completed to true/false to tick it off or reopen it, or pass list to move it.",
+      {
+        ...reminderId,
+        title: { type: "string" },
+        completed: { type: "boolean" },
+        ...reminderFields,
+      },
+      { required: ["id"], readOnly: false },
+    ),
+    define("complete_reminder", "Complete reminder", "Marks a reminder as completed.", reminderId, {
+      required: ["id"],
+      readOnly: false,
+    }),
+    define("delete_reminder", "Delete reminder", "Permanently deletes a reminder.", reminderId, {
+      required: ["id"],
+      readOnly: false,
+      destructive: true,
+    }),
+    define(
+      "create_reminder_list",
+      "Create reminder list",
+      "Creates a new list in Apple Reminders.",
+      {
+        title: { type: "string", description: "List name." },
+        color: { type: "string", description: "Optional hex colour, e.g. '#FF9500'." },
+      },
+      { required: ["title"], readOnly: false },
+    ),
+    define(
+      "update_reminder_list",
+      "Update reminder list",
+      "Renames a reminder list or changes its colour.",
+      {
+        list: { type: "string", description: "Current name or id of the list." },
+        title: { type: "string", description: "New name." },
+        color: { type: "string", description: "New hex colour, e.g. '#34C759'." },
+      },
+      { required: ["list"], readOnly: false },
+    ),
+    define(
+      "delete_reminder_list",
+      "Delete reminder list",
+      "Permanently deletes a reminder list and every reminder in it. Requires the list's exact name or id. Confirm with the user first.",
+      { list: { type: "string", description: "Exact name or id of the list." } },
+      { required: ["list"], readOnly: false, destructive: true },
+    ),
+    define(
+      "search_contacts",
+      "Search contacts",
+      "Searches the user's contacts by name, phone number or email address and returns matching people with their phone numbers, email addresses, postal addresses, organisation, job title and birthday.",
+      {
+        query: { type: "string", description: "A name (or part of one), phone number or email address." },
+        limit: { type: "number", description: "Maximum contacts to return (default 10, max 50)." },
+      },
+      { required: ["query"], readOnly: true },
+    ),
+    define(
+      "get_motion_activity",
+      "Get motion activity",
+      "Returns what the user has been doing physically, from the iPhone's motion coprocessor: the current activity (stationary, walking, running, cycling, driving) and a timeline of activity segments over the last few hours. Doesn't use location.",
+      { hours: { type: "number", description: "How far back to look (default 3, max 168)." } },
+      { readOnly: true },
+    ),
+    define(
+      "get_steps",
+      "Get steps",
+      "Returns the user's step count, walking/running distance and floors climbed from the iPhone's pedometer for a time range (default: today so far). Data is kept for about 7 days.",
+      {
+        start: { type: "string", description: "ISO 8601 start (default: start of today on the device)." },
+        end: { type: "string", description: "ISO 8601 end (default: now)." },
+      },
+      { readOnly: true },
+    ),
+    define(
+      "get_device_status",
+      "Get device status",
+      "Returns the iPhone's live status: battery level and charging state, Low Power Mode, thermal state, network (Wi-Fi/cellular), free storage, time zone, and which Agent Utilities features and permissions are enabled.",
+      {},
+      { readOnly: true },
+    ),
+  ];
 }
 
 export function createMcpHandler(hub: DeviceHub, config: Config) {
@@ -205,6 +446,54 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: async () => jsonResult({ devices: hub.list().map((d) => strip(describeDevice(d, hub))) }),
     },
+    {
+      name: "send_notification",
+      title: "Send notification",
+      description:
+        "Shows a notification on the user's iPhone, from you. Use it to tell the user something when they're away from the conversation: a finished task, a reminder, an alert. The title is the bold first line; the body can be several sentences (the banner shows about four lines, the rest is visible when expanded). Delivered through Apple Push Notifications, so it arrives even when the app is closed.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Bold first line, e.g. who/what it is from or a short headline. Keep it under ~40 characters." },
+          body: { type: "string", description: "The message text. About four lines fit in the banner." },
+          subtitle: { type: "string", description: "Optional second line between title and body." },
+          interruption_level: {
+            type: "string",
+            enum: ["passive", "active", "time_sensitive"],
+            description:
+              "passive: silent, no banner when the screen is on. active (default): normal banner and sound. time_sensitive: breaks through Focus modes and stays on the Lock Screen longer; use only for things that really need attention now.",
+          },
+          sound: { type: "boolean", description: "Play the notification sound (default true; ignored for passive)." },
+          url: { type: "string", description: "Optional link opened when the user taps the notification." },
+          thread: { type: "string", description: "Optional thread id to group related notifications together." },
+          device: deviceProperty,
+        },
+        required: ["body"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: async (args) => {
+        const device = hub.find(args?.device);
+        if (!device) return noDevice(args?.device);
+        const body = String(args?.body ?? "").trim();
+        if (!body) return jsonResult({ status: "error", code: "invalid", message: "body is required." }, true);
+        const title = String(args?.title ?? "").trim() || "Agent";
+        const result = await hub.sendNotification(device, {
+          title,
+          body,
+          subtitle: args?.subtitle ? String(args.subtitle) : undefined,
+          interruptionLevel: args?.interruption_level,
+          sound: args?.sound,
+          url: args?.url ? String(args.url) : undefined,
+          thread: args?.thread ? String(args.thread) : undefined,
+          avatar: args?.avatar ? String(args.avatar) : undefined,
+        });
+        return result.ok
+          ? jsonResult({ status: "ok", device: device.name, message: "Notification delivered to Apple Push Notification service." })
+          : jsonResult({ status: "error", code: "push_failed", device: device.name, message: result.reason ?? `APNs returned ${result.status}` }, true);
+      },
+    },
+    ...commandTools(hub, config, deviceProperty),
   ];
 
   async function dispatch(message: JsonRpcRequest): Promise<unknown | null> {
