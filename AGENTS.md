@@ -21,3 +21,10 @@
 
 - The backend dev server reads `backend/.env` (gitignored). The APNs key used locally is `~/Downloads/AuthKey_Y5RTYG4S42.p8` (key id `Y5RTYG4S42`, team `7CAU3XFRLQ`).
 - Build and install on the iPhone: `xcodebuild -project ios/AgentUtilities.xcodeproj -scheme AgentUtilities -destination 'id=<udid>' -derivedDataPath ios/build/device -allowProvisioningUpdates build`, then `xcrun devicectl device install app --device <udid> ios/build/device/Build/Products/Debug-iphoneos/AgentUtilities.app`.
+
+## Diagnosing the location arrow / push wakes
+
+- Live device logs without root: `pymobiledevice3 remote start-tunnel --native --udid <udid>` (prints `--rsd <host> <port>`), then `pymobiledevice3 syslog live --rsd <host> <port> --process-name locationd`.
+- locationd logs every arrow change per client: grep for `#sbim client arrow state changed` (look at `Client` and `newArrowState`). `Aggregated Client State` shows a client's sessions (`DICBAS` = background activity sessions). On 2026-12-05 the persistent arrow turned out to be Life360 (`icom.life360.safetymap:`), not this app, which goes back to `Off` about 10 s after each request.
+- Silent push launches are scheduled by `dasd` (`SUBMITTED com.apple.pushLaunch.bartoszbak.org.agent-utilities`). After heavy testing iOS stops running them for a while (the budget is a few per hour); the alert-push fallback still reaches the user.
+- Never trust the WebSocket after a suspension: iOS kills the socket without a close event, and writes still "succeed". Request answers therefore always go over HTTP (`needsAcknowledgement` in `AgentConnection.send`).

@@ -40,6 +40,7 @@ final class AgentConnection: NSObject, ObservableObject {
     private var configurationTask: Task<Void, Never>?
     private var inFlight = Set<String>()
     private var completed = Set<String>()
+    private var connectedAt: Date?
     private var lastUpdateSentAt: Date?
     private var lastUpdateLocation: CLLocation?
 
@@ -79,7 +80,13 @@ final class AgentConnection: NSObject, ObservableObject {
 
     /// Runs when the app becomes active, is woken by a push, or a notification is tapped.
     func wake() async {
-        if socket == nil { connect() }
+        // After a suspension iOS has usually torn the socket down without telling us, so a socket that
+        // looks connected may be dead. Reconnect unless it was opened moments ago.
+        let isFresh = state == .connected && (connectedAt.map { Date().timeIntervalSince($0) < 5 } ?? false)
+        if isFresh == false {
+            disconnect()
+            connect()
+        }
         await sendStatus()
         await answerPendingRequests()
     }
@@ -144,6 +151,7 @@ final class AgentConnection: NSObject, ObservableObject {
         guard task === socket else { return }
         reconnectAttempt = 0
         state = .connected
+        connectedAt = Date()
         DiagnosticsLog.log("socket connected")
         Task { await sendStatus() }
         pingTask?.cancel()
@@ -215,7 +223,10 @@ final class AgentConnection: NSObject, ObservableObject {
     private func send(_ message: [String: Any]) async -> Bool {
         guard let data = try? JSONSerialization.data(withJSONObject: message) else { return false }
 
-        if let socket, state == .connected, let text = String(data: data, encoding: .utf8) {
+        // Answers to agent requests and location fixes always go over HTTP: the server acknowledges
+        // them, whereas a WebSocket write "succeeds" even when the socket died during a suspension.
+        let needsAcknowledgement = message["requestId"] != nil || message["type"] as? String == "location"
+        if needsAcknowledgement == false, let socket, state == .connected, let text = String(data: data, encoding: .utf8) {
             do {
                 try await socket.send(.string(text))
                 return true

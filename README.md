@@ -127,5 +127,6 @@ The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no s
 
 - iOS doesn't deliver silent pushes to an app the user force-quit; the visible notification covers that case.
 - Low Power Mode and iOS push budgets can delay silent pushes.
-- Silent pushes are rate-limited by iOS. If one is held back, the visible notification follows 7 s later and answers as soon as you tap it.
+- Silent pushes are rate-limited by iOS (Apple's guidance is a few per hour). Under heavier use some requests fall back to the tap-to-share notification. The proper fix is Apple's Location Push Service Extension (what Life360 uses), which needs the `com.apple.developer.location.push` entitlement granted by Apple.
+- If a silent push is held back, the visible notification follows 7 s later and answers as soon as you tap it.
 - A request uses best accuracy for at most about 12 s, then location updates stop again.
