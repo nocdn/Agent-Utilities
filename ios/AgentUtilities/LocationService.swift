@@ -55,16 +55,14 @@ final class LocationService: NSObject, ObservableObject {
     @Published private(set) var accuracyAuthorization: CLAccuracyAuthorization
     @Published private(set) var lastLocation: CLLocation?
 
-    /// Called for every location delivered by the background session.
+    /// Called for locations delivered by significant-change monitoring (not by agent requests).
     var onBackgroundUpdate: ((CLLocation) -> Void)?
     var onAuthorizationChange: (() -> Void)?
 
     private let manager = CLLocationManager()
     private var waiters: [UUID: Waiter] = [:]
-    private var isBackgroundSessionRunning = false
-    /// Tells iOS the app has an ongoing location activity, which keeps it running in the background.
-    /// Must be created while the app is in the foreground.
-    private var backgroundActivity: CLBackgroundActivitySession?
+    /// Significant-change monitoring: low power, no Dynamic Island indicator, and it relaunches the app after it moves.
+    private var isPassiveMonitoring = false
     private var wantsAlwaysUpgrade = false
 
     private struct Waiter {
@@ -119,38 +117,33 @@ final class LocationService: NSObject, ObservableObject {
         }
     }
 
-    // MARK: Background session
+    // MARK: Background monitoring
 
-    /// Starts or stops the low-power background session to match the user's settings.
+    /// The app deliberately avoids a continuous background location session: that keeps the location
+    /// indicator in the Dynamic Island on permanently. Instead, agent requests wake the app with a push,
+    /// it takes one quick fix, and significant-change monitoring keeps the last known location fresh.
     func applyMode() {
         let wantsBackground = AppSettings.sharingEnabled && AppSettings.backgroundEnabled && isAuthorized
-        DiagnosticsLog.log("applyMode background=\(wantsBackground) auth=\(authorizationDescription) sharing=\(AppSettings.sharingEnabled)")
-        if wantsBackground {
-            manager.allowsBackgroundLocationUpdates = true
-            manager.showsBackgroundLocationIndicator = authorization == .authorizedWhenInUse
+        DiagnosticsLog.log("applyMode monitoring=\(wantsBackground) auth=\(authorizationDescription) sharing=\(AppSettings.sharingEnabled)")
+        if wantsBackground, CLLocationManager.significantLocationChangeMonitoringAvailable() {
             manager.startMonitoringSignificantLocationChanges()
-            isBackgroundSessionRunning = true
-            if backgroundActivity == nil {
-                backgroundActivity = CLBackgroundActivitySession()
-            }
+            isPassiveMonitoring = true
         } else {
             manager.stopMonitoringSignificantLocationChanges()
-            isBackgroundSessionRunning = false
-            backgroundActivity?.invalidate()
-            backgroundActivity = nil
+            isPassiveMonitoring = false
         }
         updateEngine()
     }
 
-    /// Picks the accuracy the manager should run at for the current waiters and mode.
+    /// Runs high-accuracy updates only while a request is waiting for a fix, then stops.
     private func updateEngine() {
         if waiters.isEmpty == false {
+            // Needed to keep receiving fixes if the app is (or goes) into the background mid-request.
+            // With Always access and the indicator off, this doesn't show the Dynamic Island pill.
+            manager.allowsBackgroundLocationUpdates = authorization == .authorizedAlways
+            manager.showsBackgroundLocationIndicator = false
             manager.desiredAccuracy = kCLLocationAccuracyBest
             manager.distanceFilter = kCLDistanceFilterNone
-            manager.startUpdatingLocation()
-        } else if isBackgroundSessionRunning {
-            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
-            manager.distanceFilter = 50
             manager.startUpdatingLocation()
         } else {
             manager.stopUpdatingLocation()
@@ -215,8 +208,8 @@ final class LocationService: NSObject, ObservableObject {
             }
         }
 
-        if waiters.isEmpty, isBackgroundSessionRunning {
-            DiagnosticsLog.log("background update ±\(Int(latest.horizontalAccuracy))m")
+        if waiters.isEmpty, isPassiveMonitoring {
+            DiagnosticsLog.log("significant-change update ±\(Int(latest.horizontalAccuracy))m")
             onBackgroundUpdate?(latest)
         }
     }

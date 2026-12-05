@@ -176,9 +176,13 @@ export class DeviceHub {
         const fix = this.recordLocation(deviceId, message.location, message.source ?? (message.requestId ? "request" : "update"));
         if (!fix) return { ok: false, error: "Invalid location" };
         if (message.requestId) this.settle(message.requestId, { location: fix });
-        // A fresh fix answers every other outstanding request for this device too.
+        // A fix taken after a request started answers that request too. Older fixes (e.g. the cached
+        // location iOS hands over when significant-change monitoring relaunches the app) never do.
+        const takenAt = Date.parse(fix.timestamp);
         for (const request of this.pending.values()) {
-          if (request.deviceId === deviceId && !request.settled) this.settle(request.id, { location: fix });
+          if (request.deviceId === deviceId && !request.settled && takenAt >= request.createdAt - 5_000) {
+            this.settle(request.id, { location: fix });
+          }
         }
         return { ok: true };
       }
@@ -262,7 +266,8 @@ export class DeviceHub {
     const previous = this.locations.get(deviceId);
     if (!fix.address && previous?.address && distanceMeters(previous, fix) < 75) fix.address = previous.address;
 
-    this.locations.set(deviceId, fix);
+    // Never replace the stored location with an older one.
+    if (!previous || Date.parse(fix.timestamp) >= Date.parse(previous.timestamp)) this.locations.set(deviceId, fix);
     const device = this.devices.get(deviceId);
     if (device) device.lastSeenAt = nowIso();
     this.scheduleSave();

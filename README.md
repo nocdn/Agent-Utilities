@@ -16,8 +16,10 @@ Agent Utilities gives AI agents controlled access to your own devices through an
 
 `get_current_location` escalates until the phone answers:
 
-1. **WebSocket**: if the app is connected, the request goes straight down the socket. With *Stay available in the background* on, a low-power location session (plus a `CLBackgroundActivitySession`) keeps the app running, so this path normally answers in 150–500 ms.
-2. **Silent push** (APNs `content-available`): if the socket is down, or the phone hasn't acknowledged within 4 s, the server sends a background push. iOS wakes or relaunches the app, which answers over HTTP. This also works after the app was terminated by the system.
+1. **WebSocket**: while the app is open (or for the few seconds after it was woken), the request goes straight down the socket.
+2. **Silent push** (APNs `content-available`): this is the normal path when the app is in the background. If the socket is down, or the phone hasn't acknowledged within 4 s, the server sends a background push. iOS wakes or relaunches the app, it takes one high-accuracy fix and answers over HTTP. On an iPhone 14 Pro this answered in about 0.5 s from both a suspended and a terminated app.
+
+The app deliberately does **not** keep a continuous background location session. That would keep the location indicator in the Dynamic Island on permanently. Location is only used for the few seconds it takes to answer a request (with Always access and the background indicator off), plus low-power significant-change monitoring that keeps `get_last_known_location` fresh and relaunches the app after you move.
 3. **Visible notification**: if there is still no answer 7 s later (for example the app was force-quit from the app switcher, which blocks silent pushes), the server sends an alert: *"An agent wants your current location. Tap to share it."* Tapping it opens the app and answers every pending request.
 
 If the app can't get a fix in the background itself (for example with only *While Using* access), it posts its own notification asking you to open it, and tells the server it is `awaiting_user`. If the agent's call has already timed out by the time you tap, the fresh location is stored and `get_last_known_location` returns it.
@@ -100,7 +102,7 @@ In the app, open **Settings** and:
 
 1. Turn on **Share location with agents**, then allow location access. Choose **Always** and keep **Precise Location** on.
 2. Enter the **server URL** and **access token**. The Status section shows *Connected* once the socket is up.
-3. Leave **Stay available in the background** on for instant answers. Turn it off to save battery; requests still work through push wake-ups, just a little slower.
+3. Leave **Update location in the background** on so `get_last_known_location` stays fresh (significant-change monitoring, no constant indicator). Live requests work either way through push wake-ups.
 
 You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`.
 
@@ -123,5 +125,6 @@ The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no s
 ## Limits
 
 - iOS doesn't deliver silent pushes to an app the user force-quit; the visible notification covers that case.
-- Low Power Mode and iOS push budgets can delay silent pushes. The WebSocket path doesn't depend on them.
-- The background session uses roughly 100 m accuracy with a 50 m distance filter while idle. It switches to best accuracy only while answering a request.
+- Low Power Mode and iOS push budgets can delay silent pushes.
+- Silent pushes are rate-limited by iOS. If one is held back, the visible notification follows 7 s later and answers as soon as you tap it.
+- A request uses best accuracy for at most about 12 s, then location updates stop again.

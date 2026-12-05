@@ -81,8 +81,8 @@ struct SettingsView: View {
 
                     Toggle(isOn: $backgroundEnabled) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Stay available in the background")
-                            Text("Keep a low-power location session running so agents get an answer instantly, even when the app is closed.")
+                            Text("Update location in the background")
+                            Text("Send your location when you move a significant distance, so agents always have a recent position. Low power, with no constant location indicator.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

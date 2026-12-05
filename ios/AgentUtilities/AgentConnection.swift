@@ -359,7 +359,7 @@ final class AgentConnection: NSObject, ObservableObject {
         await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": detail])
     }
 
-    /// Streams the background session's updates so `get_last_known_location` stays fresh.
+    /// Uploads significant-change updates so `get_last_known_location` stays fresh.
     private func sendBackgroundUpdate(_ location: CLLocation) {
         guard AppSettings.sharingEnabled, AppSettings.isServerConfigured else { return }
         let movedFar = lastUpdateLocation.map { location.distance(from: $0) > 100 } ?? true
@@ -367,7 +367,12 @@ final class AgentConnection: NSObject, ObservableObject {
         guard interval > 300 || (movedFar && interval > 30) else { return }
         lastUpdateSentAt = Date()
         lastUpdateLocation = location
-        Task { await send(["type": "location", "source": "update", "location": serialize(location)]) }
+        let application = UIApplication.shared
+        let backgroundTask = application.beginBackgroundTask(withName: "LocationUpdate")
+        Task {
+            await send(["type": "location", "source": "update", "location": serialize(location)])
+            if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) }
+        }
     }
 
     /// Sends the current location without an agent asking (Settings → Send Location Now).
