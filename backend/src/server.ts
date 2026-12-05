@@ -9,12 +9,16 @@ const apns = config.apns ? new Apns(config.apns) : null;
 const hub = new DeviceHub(config.dataDir, apns);
 const handleMcp = createMcpHandler(hub, config);
 
-function isAuthorized(req: Request, url: URL): boolean {
-  const header = req.headers.get("authorization") ?? "";
-  const provided = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : url.searchParams.get("token") ?? "";
+function tokenMatches(provided: string): boolean {
   const a = Buffer.from(provided);
   const b = Buffer.from(config.authToken);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function isAuthorized(req: Request, url: URL): boolean {
+  const header = req.headers.get("authorization") ?? "";
+  const provided = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : url.searchParams.get("token") ?? "";
+  return tokenMatches(provided);
 }
 
 const unauthorized = () =>
@@ -42,6 +46,11 @@ const server = Bun.serve<DeviceSocketData>({
         mcp: `${url.origin}/mcp`,
         push: apns ? "configured" : "not configured",
       });
+    }
+
+    // For MCP clients that only accept a bare URL (no headers or query string): /mcp/<token>.
+    if (url.pathname.startsWith("/mcp/")) {
+      return tokenMatches(decodeURIComponent(url.pathname.slice(5))) ? handleMcp(req) : unauthorized();
     }
 
     if (!isAuthorized(req, url)) return unauthorized();

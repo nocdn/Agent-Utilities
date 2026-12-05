@@ -77,7 +77,7 @@ claude mcp add --transport http agent-utilities https://your-host/mcp \
   --header "Authorization: Bearer $AUTH_TOKEN"
 ```
 
-For any other MCP client, use the Streamable HTTP URL `https://your-host/mcp` with the bearer header. If a client only accepts a URL, use `https://your-host/mcp?token=$AUTH_TOKEN`.
+For any other MCP client, use the Streamable HTTP URL `https://your-host/mcp` with the bearer header. If a client only accepts a URL, use `https://your-host/mcp?token=$AUTH_TOKEN`, or `https://your-host/mcp/$AUTH_TOKEN` for clients that reject query strings (such as Executor).
 
 Quick check with curl:
 
