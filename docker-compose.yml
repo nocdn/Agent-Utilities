@@ -1,0 +1,19 @@
+services:
+  agent-utilities:
+    build: ./backend
+    image: agent-utilities-backend
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Optional APNs key file mounted below; lets the server wake the app with push notifications.
+      APNS_KEY_PATH: /run/secrets/apns.p8
+    volumes:
+      - agent-utilities-data:/data
+      - ./secrets:/run/secrets:ro
+
+volumes:
+  agent-utilities-data:

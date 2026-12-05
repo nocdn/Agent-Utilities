@@ -1,0 +1,75 @@
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+
+export interface ApnsConfig {
+  keyId: string;
+  teamId: string;
+  /** PEM contents of the .p8 key. */
+  key: string;
+  /** App bundle identifier, used as the apns-topic. */
+  topic: string;
+  /** Used when a device does not report its own APNs environment. */
+  defaultEnvironment: "sandbox" | "production";
+}
+
+export interface Config {
+  port: number;
+  host: string;
+  dataDir: string;
+  authToken: string;
+  authTokenSource: "env" | "file" | "generated";
+  apns: ApnsConfig | null;
+  /** Default time an MCP tool waits for the phone to answer. */
+  defaultTimeoutMs: number;
+}
+
+function env(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
+}
+
+function resolveAuthToken(dataDir: string): Pick<Config, "authToken" | "authTokenSource"> {
+  const fromEnv = env("AUTH_TOKEN");
+  if (fromEnv) return { authToken: fromEnv, authTokenSource: "env" };
+
+  const tokenFile = join(dataDir, "auth-token");
+  if (existsSync(tokenFile)) {
+    const saved = readFileSync(tokenFile, "utf8").trim();
+    if (saved) return { authToken: saved, authTokenSource: "file" };
+  }
+
+  const generated = randomBytes(24).toString("base64url");
+  writeFileSync(tokenFile, generated + "\n", { mode: 0o600 });
+  return { authToken: generated, authTokenSource: "generated" };
+}
+
+function resolveApns(): ApnsConfig | null {
+  const keyId = env("APNS_KEY_ID");
+  const teamId = env("APNS_TEAM_ID");
+  const topic = env("APNS_TOPIC") ?? "bartoszbak.org.agent-utilities";
+  let key = env("APNS_KEY")?.replace(/\\n/g, "\n");
+  const keyPath = env("APNS_KEY_PATH");
+  if (!key && keyPath && existsSync(keyPath) && statSync(keyPath).isFile()) key = readFileSync(keyPath, "utf8");
+
+  if (!keyId || !teamId || !key) return null;
+
+  const defaultEnvironment = env("APNS_ENV") === "production" ? "production" : "sandbox";
+  return { keyId, teamId, key, topic, defaultEnvironment };
+}
+
+export function loadConfig(): Config {
+  const dataDir = env("DATA_DIR") ?? join(process.cwd(), "data");
+  mkdirSync(dataDir, { recursive: true });
+
+  const timeoutSeconds = Number(env("REQUEST_TIMEOUT_SECONDS") ?? 30);
+
+  return {
+    port: Number(env("PORT") ?? 8787),
+    host: env("HOST") ?? "0.0.0.0",
+    dataDir,
+    ...resolveAuthToken(dataDir),
+    apns: resolveApns(),
+    defaultTimeoutMs: Math.min(Math.max(timeoutSeconds, 5), 120) * 1000,
+  };
+}

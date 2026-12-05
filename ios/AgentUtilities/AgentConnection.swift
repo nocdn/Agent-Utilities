@@ -1,0 +1,407 @@
+import CoreLocation
+import Foundation
+import os
+import UIKit
+
+/// Keeps a WebSocket open to the Agent Utilities backend and answers agent requests.
+/// When the socket is unavailable (e.g. the app was woken by a push), the same messages go over HTTP.
+@MainActor
+final class AgentConnection: NSObject, ObservableObject {
+    static let shared = AgentConnection()
+
+    enum State: Equatable {
+        case notConfigured
+        case disconnected
+        case connecting
+        case connected
+        case failed(String)
+
+        var label: String {
+            switch self {
+            case .notConfigured: return "Not configured"
+            case .disconnected: return "Disconnected"
+            case .connecting: return "Connecting…"
+            case .connected: return "Connected"
+            case .failed(let reason): return reason
+            }
+        }
+    }
+
+    @Published private(set) var state: State = .notConfigured
+    @Published private(set) var lastRequestAt: Date?
+    @Published private(set) var pushToken: String?
+
+    private let logger = Logger(subsystem: "bartoszbak.org.agent-utilities", category: "connection")
+    private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    private var socket: URLSessionWebSocketTask?
+    private var reconnectAttempt = 0
+    private var reconnectTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
+    private var configurationTask: Task<Void, Never>?
+    private var inFlight = Set<String>()
+    private var completed = Set<String>()
+    private var lastUpdateSentAt: Date?
+    private var lastUpdateLocation: CLLocation?
+
+    override init() {
+        super.init()
+        LocationService.shared.onBackgroundUpdate = { [weak self] location in
+            self?.sendBackgroundUpdate(location)
+        }
+        LocationService.shared.onAuthorizationChange = { [weak self] in
+            Task { await self?.sendStatus() }
+        }
+    }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard socket == nil else { return }
+        connect()
+    }
+
+    /// Called when the server URL or token changes; debounced so typing doesn't reconnect on every key.
+    func configurationChanged() {
+        configurationTask?.cancel()
+        configurationTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard Task.isCancelled == false else { return }
+            self.disconnect()
+            self.reconnectAttempt = 0
+            self.connect()
+        }
+    }
+
+    func settingsChanged() {
+        LocationService.shared.applyMode()
+        Task { await sendStatus() }
+    }
+
+    /// Runs when the app becomes active, is woken by a push, or a notification is tapped.
+    func wake() async {
+        if socket == nil { connect() }
+        await sendStatus()
+        await answerPendingRequests()
+    }
+
+    func updatePushToken(_ token: String) {
+        pushToken = token
+        Task { await sendStatus() }
+    }
+
+    private func connect() {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false,
+              var components = URLComponents(url: base.appending(path: "device/ws"), resolvingAgainstBaseURL: false) else {
+            state = .notConfigured
+            return
+        }
+        components.scheme = components.scheme == "http" ? "ws" : "wss"
+        guard let url = components.url else {
+            state = .failed("Invalid server URL")
+            return
+        }
+
+        reconnectTask?.cancel()
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        let task = session.webSocketTask(with: request)
+        socket = task
+        state = .connecting
+        task.resume()
+        receive(on: task)
+    }
+
+    private func disconnect() {
+        pingTask?.cancel()
+        reconnectTask?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        state = AppSettings.isServerConfigured ? .disconnected : .notConfigured
+    }
+
+    private func socketClosed(_ task: URLSessionWebSocketTask, reason: String?) {
+        guard task === socket else { return }
+        DiagnosticsLog.log("socket closed: \(reason ?? "server closed")")
+        socket = nil
+        pingTask?.cancel()
+        state = reason.map { .failed($0) } ?? .disconnected
+        scheduleReconnect()
+    }
+
+    private func scheduleReconnect() {
+        guard AppSettings.isServerConfigured else { return }
+        reconnectTask?.cancel()
+        let delay = min(pow(2, Double(reconnectAttempt)), 30)
+        reconnectAttempt += 1
+        reconnectTask = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard Task.isCancelled == false, self.socket == nil else { return }
+            self.connect()
+        }
+    }
+
+    private func socketOpened(_ task: URLSessionWebSocketTask) {
+        guard task === socket else { return }
+        reconnectAttempt = 0
+        state = .connected
+        DiagnosticsLog.log("socket connected")
+        Task { await sendStatus() }
+        pingTask?.cancel()
+        pingTask = Task {
+            while Task.isCancelled == false {
+                try? await Task.sleep(for: .seconds(25))
+                guard Task.isCancelled == false, task === self.socket else { return }
+                task.sendPing { error in
+                    guard let error else { return }
+                    Task { @MainActor in AgentConnection.shared.socketClosed(task, reason: error.localizedDescription) }
+                }
+            }
+        }
+    }
+
+    private func receive(on task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .failure(let error):
+                    self.socketClosed(task, reason: self.describe(error))
+                case .success(let message):
+                    let data: Data?
+                    switch message {
+                    case .string(let text): data = text.data(using: .utf8)
+                    case .data(let raw): data = raw
+                    @unknown default: data = nil
+                    }
+                    if let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        self.handle(json)
+                    }
+                    self.receive(on: task)
+                }
+            }
+        }
+    }
+
+    private func describe(_ error: Error) -> String {
+        if let response = socket?.response as? HTTPURLResponse, response.statusCode == 401 {
+            return "Wrong access token"
+        }
+        return (error as NSError).localizedDescription
+    }
+
+    // MARK: Messages
+
+    private func handle(_ message: [String: Any]) {
+        switch message["type"] as? String {
+        case "location_request":
+            if let id = message["requestId"] as? String {
+                Task { await handleLocationRequest(id: id) }
+            }
+        case "welcome":
+            for request in message["pending"] as? [[String: Any]] ?? [] {
+                if let id = request["requestId"] as? String {
+                    Task { await handleLocationRequest(id: id) }
+                }
+            }
+        case "ping":
+            Task { await send(["type": "pong"]) }
+        default:
+            break
+        }
+    }
+
+    /// Sends over the WebSocket when connected, otherwise over HTTP so it also works from a background wake.
+    @discardableResult
+    private func send(_ message: [String: Any]) async -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: message) else { return false }
+
+        if let socket, state == .connected, let text = String(data: data, encoding: .utf8) {
+            do {
+                try await socket.send(.string(text))
+                return true
+            } catch {
+                logger.error("WebSocket send failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+
+        guard let base = AppSettings.serverURL else { return false }
+        var request = URLRequest(url: base.appending(path: "api/device/messages"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        var payload = message
+        payload["deviceId"] = AppSettings.deviceID
+        request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse)?.statusCode == 200
+        } catch {
+            logger.error("HTTP send failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    func sendStatus() async {
+        guard AppSettings.isServerConfigured else { return }
+        let location = LocationService.shared
+        var message: [String: Any] = [
+            "type": "hello",
+            "device": [
+                "id": AppSettings.deviceID,
+                "name": DeviceInfo.name,
+                "model": DeviceInfo.model,
+                "platform": "iOS",
+                "systemVersion": UIDevice.current.systemVersion,
+                "appVersion": DeviceInfo.appVersion,
+            ],
+            "battery": DeviceInfo.battery,
+            "permissions": [
+                "authorization": location.authorizationDescription,
+                "accuracy": location.accuracyDescription,
+                "sharingEnabled": AppSettings.sharingEnabled,
+                "backgroundEnabled": AppSettings.backgroundEnabled,
+                "notificationsAuthorized": await Notifier.isAuthorized(),
+            ],
+        ]
+        if let pushToken {
+            message["push"] = ["token": pushToken, "environment": DeviceInfo.pushEnvironment]
+        }
+        await send(message)
+    }
+
+    private func answerPendingRequests() async {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false,
+              var components = URLComponents(url: base.appending(path: "api/device/pending"), resolvingAgainstBaseURL: false) else { return }
+        components.queryItems = [URLQueryItem(name: "deviceId", value: AppSettings.deviceID)]
+        guard let url = components.url else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pending = json["pending"] as? [[String: Any]] else { return }
+        for item in pending {
+            if let id = item["requestId"] as? String {
+                await handleLocationRequest(id: id)
+            }
+        }
+    }
+
+    // MARK: Location requests
+
+    func handleLocationRequest(id: String) async {
+        guard inFlight.contains(id) == false, completed.contains(id) == false else { return }
+        DiagnosticsLog.log("location request \(id.prefix(8)) state=\(UIApplication.shared.applicationState.rawValue)")
+        inFlight.insert(id)
+        defer { inFlight.remove(id) }
+        lastRequestAt = Date()
+
+        let application = UIApplication.shared
+        let backgroundTask = application.beginBackgroundTask(withName: "LocationRequest")
+        defer { if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) } }
+        let isActive = application.applicationState == .active
+
+        guard AppSettings.sharingEnabled else {
+            completed.insert(id)
+            await send(["type": "location_error", "requestId": id, "code": "sharing_disabled",
+                        "message": "Location sharing is turned off in the Agent Utilities app."])
+            return
+        }
+
+        let service = LocationService.shared
+        switch service.authorization {
+        case .denied, .restricted:
+            completed.insert(id)
+            await send(["type": "location_error", "requestId": id, "code": "denied",
+                        "message": "Location access for Agent Utilities is turned off in iOS Settings."])
+            Notifier.postApprovalNeeded(requestID: id, reason: "Location access is off — tap to fix it.")
+            return
+        case .notDetermined:
+            await awaitUser(id, reason: "Tap to allow location access.", detail: "location permission has not been granted yet")
+            if isActive { service.requestAuthorization() }
+            return
+        default:
+            break
+        }
+
+        await send(["type": "request_state", "requestId": id, "state": "locating"])
+
+        do {
+            let location = try await service.freshLocation(timeout: isActive ? 10 : 12)
+            let address = await service.address(for: location)
+            var payload = serialize(location)
+            if let address { payload["address"] = address.dictionary }
+            let delivered = await send(["type": "location", "requestId": id, "source": "request", "location": payload])
+            DiagnosticsLog.log("request \(id.prefix(8)) answered ±\(Int(location.horizontalAccuracy))m delivered=\(delivered)")
+            if delivered {
+                completed.insert(id)
+                Notifier.clearApprovalNotifications()
+                if AppSettings.notifyOnRequest { Notifier.postShared(address: address?.short ?? address?.city) }
+            }
+        } catch let error as LocationError where error == .denied || error == .restricted {
+            completed.insert(id)
+            await send(["type": "location_error", "requestId": id, "code": error.code, "message": error.errorDescription ?? ""])
+        } catch {
+            if isActive {
+                completed.insert(id)
+                await send(["type": "location_error", "requestId": id, "code": "unavailable",
+                            "message": (error as? LocationError)?.errorDescription ?? error.localizedDescription])
+            } else {
+                // iOS wouldn't give us a fix in the background (e.g. only While Using access).
+                await awaitUser(id, reason: "Tap to share it.", detail: "the app needs to be opened to get a location fix")
+            }
+        }
+    }
+
+    private func awaitUser(_ id: String, reason: String, detail: String) async {
+        Notifier.postApprovalNeeded(requestID: id, reason: reason)
+        await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": detail])
+    }
+
+    /// Streams the background session's updates so `get_last_known_location` stays fresh.
+    private func sendBackgroundUpdate(_ location: CLLocation) {
+        guard AppSettings.sharingEnabled, AppSettings.isServerConfigured else { return }
+        let movedFar = lastUpdateLocation.map { location.distance(from: $0) > 100 } ?? true
+        let interval = lastUpdateSentAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        guard interval > 300 || (movedFar && interval > 30) else { return }
+        lastUpdateSentAt = Date()
+        lastUpdateLocation = location
+        Task { await send(["type": "location", "source": "update", "location": serialize(location)]) }
+    }
+
+    /// Sends the current location without an agent asking (Settings → Send Location Now).
+    func sendLocationNow() async throws {
+        let location = try await LocationService.shared.freshLocation(timeout: 10)
+        let address = await LocationService.shared.address(for: location)
+        var payload = serialize(location)
+        if let address { payload["address"] = address.dictionary }
+        await sendStatus()
+        let delivered = await send(["type": "location", "source": "manual", "location": payload])
+        if delivered == false { throw URLError(.cannotConnectToHost) }
+    }
+
+    private func serialize(_ location: CLLocation) -> [String: Any] {
+        var result: [String: Any] = [
+            "latitude": location.coordinate.latitude,
+            "longitude": location.coordinate.longitude,
+            "horizontalAccuracy": location.horizontalAccuracy,
+            "altitude": location.altitude,
+            "verticalAccuracy": location.verticalAccuracy,
+            "timestamp": ISO8601DateFormatter().string(from: location.timestamp),
+        ]
+        if location.speed >= 0 { result["speed"] = location.speed }
+        if location.course >= 0 { result["course"] = location.course }
+        return result
+    }
+}
+
+extension AgentConnection: URLSessionWebSocketDelegate {
+    nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        Task { @MainActor in self.socketOpened(webSocketTask) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        Task { @MainActor in self.socketClosed(webSocketTask, reason: nil) }
+    }
+}

@@ -1,0 +1,62 @@
+name: AgentUtilities
+options:
+  bundleIdPrefix: bartoszbak.org
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 7CAU3XFRLQ
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  AgentUtilities:
+    type: application
+    platform: iOS
+    sources:
+      - AgentUtilities
+    entitlements:
+      path: AgentUtilities/AgentUtilities.entitlements
+      properties:
+        aps-environment: development
+        com.apple.developer.usernotifications.time-sensitive: true
+    info:
+      path: AgentUtilities/Info.plist
+      properties:
+        CFBundleDisplayName: Agent Utilities
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations~iphone:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - location
+          - remote-notification
+        NSLocationWhenInUseUsageDescription: Agent Utilities shares your location with the AI agents connected to your server, and only while location sharing is turned on.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Always access lets Agent Utilities answer your agents' location requests while the app is in the background.
+        NSLocalNetworkUsageDescription: Agent Utilities connects to your self-hosted server, which may be on your local network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleURLName: bartoszbak.org.agent-utilities
+            CFBundleURLSchemes:
+              - agent-utilities
+    settings:
+      base:
+        PRODUCT_NAME: AgentUtilities
+        PRODUCT_BUNDLE_IDENTIFIER: bartoszbak.org.agent-utilities
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_PREVIEWS: YES
