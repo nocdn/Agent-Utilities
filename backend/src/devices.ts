@@ -69,8 +69,6 @@ export interface AgentNotification {
   thread?: string;
   /** Name shown as the sender (defaults to the title). */
   sender?: string;
-  /** Avatar style for the notification icon (bell-a | bell-b). */
-  avatar?: string;
 }
 
 export type LocationOutcome =
@@ -595,7 +593,6 @@ export class DeviceHub {
       kind: "agent_message",
       sender: notification.sender,
       url: notification.url,
-      avatar: notification.avatar,
     };
     const result = await this.apns.send(device.push.token, device.push.environment, JSON.parse(JSON.stringify(payload)), {
       pushType: "alert",

@@ -8,24 +8,22 @@
 
 /* Begin PBXBuildFile section */
 		01B976342B0AE5B90A8AB94C /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
-		33FC46E23D8C69A122462E7B /* bell-b.png in Resources */ = {isa = PBXBuildFile; fileRef = 3C71B2A16B81CDA8BA46D6B6 /* bell-b.png */; };
 		3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7206A0A28DA5C1B59ED854AB /* Notifier.swift */; };
 		4FC2DD4EA5ACB7511CDF5285 /* AgentUtilitiesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */; };
-		50900B34D92ECF4F33846F55 /* bell-b.png in Resources */ = {isa = PBXBuildFile; fileRef = 3C71B2A16B81CDA8BA46D6B6 /* bell-b.png */; };
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39D70768C49EFB972E755 /* ContentView.swift */; };
 		8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		9BF84E4E253F10092DF89F9D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD0389A0AA315E2359AACFF /* NotificationService.swift */; };
-		A21F64D1186060440D67D971 /* bell-a.png in Resources */ = {isa = PBXBuildFile; fileRef = 695167C4D6FD10C76FC66439 /* bell-a.png */; };
 		A57BB7062005361C7F7D1162 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994550786D7F021F84EA0380 /* LocationService.swift */; };
 		B19A50B13BE2C38736805200 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
-		B1F16282D3334D0372269F7E /* bell-a.png in Resources */ = {isa = PBXBuildFile; fileRef = 695167C4D6FD10C76FC66439 /* bell-a.png */; };
+		C94A2B57D368542C7E8AD711 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */; };
 		E7AA76018AE3F2C8EBE99CA9 /* CommandExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */; };
+		E8F405B4528A1ECE777C6480 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		E97948331029C397C91D9761 /* AgentConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F5D4CEC5DE00F2935A7FF45 /* AgentConnection.swift */; };
 		EFAA2A330C7F7DF56E312139 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
 		F556699D1B11572AC7259D11 /* CommandExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */; };
@@ -57,13 +55,12 @@
 
 /* Begin PBXFileReference section */
 		00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunicationStyle.swift; sourceTree = "<group>"; };
+		029C54D40461B5AB0C764029 /* bell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = bell.png; sourceTree = "<group>"; };
 		3235468ED4AC307D489D954C /* NotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandExecutor.swift; sourceTree = "<group>"; };
-		3C71B2A16B81CDA8BA46D6B6 /* bell-b.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "bell-b.png"; sourceTree = "<group>"; };
 		47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		61DAD243F12931FC61D37C6B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUtilitiesApp.swift; sourceTree = "<group>"; };
-		695167C4D6FD10C76FC66439 /* bell-a.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "bell-a.png"; sourceTree = "<group>"; };
 		7206A0A28DA5C1B59ED854AB /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		8B675B7F950C73479FB1A1A4 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		994550786D7F021F84EA0380 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
@@ -127,8 +124,7 @@
 			isa = PBXGroup;
 			children = (
 				47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */,
-				695167C4D6FD10C76FC66439 /* bell-a.png */,
-				3C71B2A16B81CDA8BA46D6B6 /* bell-b.png */,
+				029C54D40461B5AB0C764029 /* bell.png */,
 				34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */,
 				00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */,
 				D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */,
@@ -222,8 +218,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B1F16282D3334D0372269F7E /* bell-a.png in Resources */,
-				50900B34D92ECF4F33846F55 /* bell-b.png in Resources */,
+				C94A2B57D368542C7E8AD711 /* bell.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -232,8 +227,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */,
-				A21F64D1186060440D67D971 /* bell-a.png in Resources */,
-				33FC46E23D8C69A122462E7B /* bell-b.png in Resources */,
+				E8F405B4528A1ECE777C6480 /* bell.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

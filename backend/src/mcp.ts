@@ -489,7 +489,6 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
           sound: args?.sound,
           url: args?.url ? String(args.url) : undefined,
           thread: args?.thread ? String(args.thread) : undefined,
-          avatar: args?.avatar ? String(args.avatar) : undefined,
         });
         return result.ok
           ? jsonResult({ status: "ok", device: device.name, message: "Notification delivered to Apple Push Notification service." })

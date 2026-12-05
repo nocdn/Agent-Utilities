@@ -39,12 +39,11 @@ final class NotificationService: UNNotificationServiceExtension {
 
     private static func process(_ original: UNNotificationContent) async -> UNNotificationContent {
         let info = original.userInfo
-        let avatar = info["avatar"] as? String
         switch info["kind"] as? String {
         case "agent_message":
             let sender = (info["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? original.title
             DiagnosticsLog.log("agent message “\(original.title)”")
-            return await CommunicationStyle.apply(to: original, sender: sender, avatar: avatar)
+            return await CommunicationStyle.apply(to: original, sender: sender)
 
         case "command":
             let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
@@ -52,10 +51,10 @@ final class NotificationService: UNNotificationServiceExtension {
                 content.title = summary.title
                 content.body = summary.body
             }
-            return await CommunicationStyle.apply(to: content, sender: content.title, avatar: avatar)
+            return await CommunicationStyle.apply(to: content, sender: content.title)
 
         default:
-            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: avatar)
+            return await CommunicationStyle.apply(to: original, sender: original.title)
         }
     }
 
