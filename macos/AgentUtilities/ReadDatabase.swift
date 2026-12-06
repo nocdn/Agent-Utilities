@@ -39,7 +39,8 @@ final class ReadDatabase {
     sqlite3_create_function_v2(
       db, "au_match", 3, SQLITE_UTF8 | SQLITE_DETERMINISTIC, nil,
       { ctx, _, args in
-        guard let args, let raw = sqlite3_value_text(args[0]), let rawNeedle = sqlite3_value_text(args[1])
+        guard let args, let raw = sqlite3_value_text(args[0]),
+          let rawNeedle = sqlite3_value_text(args[1])
         else {
           sqlite3_result_int(ctx, 0)
           return
@@ -53,7 +54,10 @@ final class ReadDatabase {
 
   /// Column names of a table, so queries can adapt to the schema of this macOS version.
   func columns(_ table: String) -> Set<String> {
-    Set(((try? rows("SELECT name FROM pragma_table_info(?)", [table])) ?? []).compactMap { $0["name"] as? String })
+    Set(
+      ((try? rows("SELECT name FROM pragma_table_info(?)", [table])) ?? []).compactMap {
+        $0["name"] as? String
+      })
   }
 
   deinit { sqlite3_close(db) }
@@ -123,7 +127,8 @@ enum TextMatch {
 
   static func matches(_ text: String, _ needle: String, mode: Int) -> Bool {
     switch mode {
-    case 0: return text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    case 0:
+      return text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     case 1: return text.contains(needle)
     default:
       guard let expression = regex(needle, ignoringCase: mode == 2) else { return false }
@@ -135,7 +140,8 @@ enum TextMatch {
     let key = (ignoringCase ? "i:" : "c:") + pattern
     return lock.withLock {
       if let cached = expressions[key] { return cached }
-      let made = try? NSRegularExpression(pattern: pattern, options: ignoringCase ? [.caseInsensitive] : [])
+      let made = try? NSRegularExpression(
+        pattern: pattern, options: ignoringCase ? [.caseInsensitive] : [])
       if expressions.count > 64 { expressions.removeAll() }
       expressions[key] = made
       return made

@@ -53,7 +53,7 @@ enum Notes {
           code: "permission_needed")
       }
       // Notes.js throws "code: message" for errors the agent should see as-is.
-      let pattern = #/^(?:Error: )?(not_found|invalid|conflict|unknown_command): ([\s\S]*)$/#
+      let pattern = #/^(?:Error: )*(not_found|invalid|conflict|unknown_command): ([\s\S]*)$/#
       if let match = message.firstMatch(of: pattern) {
         throw AppFailure(String(match.2), code: String(match.1))
       }

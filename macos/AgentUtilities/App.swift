@@ -63,7 +63,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       w.isMovableByWindowBackground = true
       w.standardWindowButton(.miniaturizeButton)?.isHidden = true
       w.standardWindowButton(.zoomButton)?.isHidden = true
-      w.contentView = NSHostingView(rootView: Overview(state: state))
+      let host = NSHostingView(rootView: Overview(state: state))
+      // The window has a fixed size; don't let SwiftUI add the title bar inset to it.
+      host.sizingOptions = []
+      w.contentView = host
+      // contentRect excludes the title bar, but the content runs underneath it: size the frame exactly.
+      w.setFrame(NSRect(x: 0, y: 0, width: 425, height: Overview.height), display: false)
       w.center()
       window = w
     }
@@ -127,7 +132,7 @@ final class MacSettings: ObservableObject {
 }
 
 struct Overview: View {
-  static let height: CGFloat = 318
+  static let height: CGFloat = 296
   @ObservedObject var state: MacSettings
   @State private var popover = false
   var body: some View {
@@ -144,7 +149,7 @@ struct Overview: View {
         Label(
           "Search conversations and attachments in Messages.",
           systemImage: "bubble.left.and.bubble.right")
-      }.font(.callout).foregroundStyle(.secondary)
+      }.font(.callout).foregroundStyle(.secondary).labelStyle(BulletLabelStyle())
       Spacer(minLength: 0)
       if !state.issue.isEmpty {
         Text(state.issue).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -165,8 +170,10 @@ struct Overview: View {
         }
         Spacer()
       }
-    }.padding(.horizontal, 28).padding(.top, 34).padding(.bottom, 24)
+    }.padding(.horizontal, 28).padding(.top, 42).padding(.bottom, 26)
       .frame(width: 425, height: Overview.height, alignment: .top)
+      // The content runs under the transparent title bar, so the window is exactly this size.
+      .ignoresSafeArea()
   }
 }
 
@@ -191,15 +198,14 @@ struct Preferences: View {
         SecureField("Access token", text: $token)
         LabeledContent("Status", value: connection.status)
         Button("Save connection") {
-          guard URLComponents(string: server)?.scheme == "https",
-            URLComponents(string: server)?.host != nil, !token.isEmpty
-          else {
-            error = "Enter an HTTPS URL and access token."
+          guard let normalized = ServerAddress.normalize(server), !token.isEmpty else {
+            error = "Enter the server address (https://…) and access token."
             return
           }
+          server = normalized
           do {
             try Credential.save(token)
-            UserDefaults.standard.set(server, forKey: "server")
+            UserDefaults.standard.set(normalized, forKey: "server")
             error = ""
             connection.reconnect()
           } catch { self.error = error.localizedDescription }
@@ -210,5 +216,34 @@ struct Preferences: View {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
     }.formStyle(.grouped).frame(width: 355, height: 340)
+      // Don't start with the server URL selected.
+      .background(NoInitialFocus())
+  }
+}
+
+/// Icons in a fixed-width column so the bullet texts line up.
+struct BulletLabelStyle: LabelStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      configuration.icon.frame(width: 20)
+      configuration.title
+    }
+  }
+}
+
+/// Clears the first responder AppKit picks when the popover's window appears.
+struct NoInitialFocus: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSView { Probe() }
+  func updateNSView(_ view: NSView, context: Context) {}
+
+  final class Probe: NSView {
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      for delay in [0.0, 0.1] {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+          self?.window?.makeFirstResponder(nil)
+        }
+      }
+    }
   }
 }

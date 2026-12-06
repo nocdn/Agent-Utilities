@@ -26,7 +26,8 @@ final class Connection: ObservableObject {
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
     let token = Credential.load()
-    guard let raw = defaults.string(forKey: "server"), var url = URLComponents(string: raw),
+    guard let raw = defaults.string(forKey: "server").flatMap(ServerAddress.normalize),
+      var url = URLComponents(string: raw),
       url.scheme == "https", url.host != nil, url.user == nil, url.password == nil, !token.isEmpty
     else {
       status = "Set an HTTPS server URL and access token."
@@ -148,7 +149,8 @@ final class Connection: ObservableObject {
     if Messages.commands.contains(cmd) {
       guard d.bool(forKey: "messagesEnabled") else {
         throw AppFailure(
-          "The user turned off Messages access in Agent Utilities on the Mac.", code: "feature_disabled")
+          "The user turned off Messages access in Agent Utilities on the Mac.",
+          code: "feature_disabled")
       }
       return try Messages(db: ReadDatabase(url: Messages.url)).run(cmd, params)
     }
@@ -185,5 +187,20 @@ final class Connection: ObservableObject {
 extension String {
   fileprivate func trimmingSuffix(_ suffix: Character) -> String {
     last == suffix ? String(dropLast()) : self
+  }
+}
+
+enum ServerAddress {
+  /// Accepts "utilities.example.com", "https://utilities.example.com/" and the like: adds https://
+  /// when the scheme is missing and drops trailing slashes. Plain http:// isn't allowed.
+  static func normalize(_ input: String) -> String? {
+    var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    if !text.contains("://") { text = "https://" + text }
+    while text.hasSuffix("/") { text.removeLast() }
+    guard let url = URLComponents(string: text), url.scheme?.lowercased() == "https",
+      let host = url.host, !host.isEmpty, host.contains(".") || host == "localhost"
+    else { return nil }
+    return text
   }
 }

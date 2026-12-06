@@ -115,7 +115,8 @@ struct Messages {
         messageCount: r["messages"] as? Int64 ?? 0, unread: r["unread"] as? Int64 ?? 0,
         last: r["last"] as? Int64 ?? 0)
     }
-    let onlyMembers = ids.map { "WHERE ch.chat_id IN (\($0.map(String.init).joined(separator: ",")))" } ?? ""
+    let onlyMembers =
+      ids.map { "WHERE ch.chat_id IN (\($0.map(String.init).joined(separator: ",")))" } ?? ""
     for r in try db.rows(
       "SELECT ch.chat_id,h.id AS handle FROM chat_handle_join ch JOIN handle h ON h.ROWID=ch.handle_id \(onlyMembers) ORDER BY ch.chat_id,h.ROWID"
     ) {
@@ -164,17 +165,22 @@ struct Messages {
     }
     let chats = try loadChats().filter { $0.messageCount > 0 }
     let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-    if let exact = chats.first(where: { name(of: $0).compare(query, options: options) == .orderedSame }) {
+    if let exact = chats.first(where: {
+      name(of: $0).compare(query, options: options) == .orderedSame
+    }) {
       return exact.id
     }
     // Most recent first. A group whose own name matches wins; otherwise the one-to-one conversation
     // with the person, then any group they're in.
     let matching = chats.filter { chatMatches($0, query) }
-    if let named = matching.first(where: { $0.displayName.range(of: query, options: options) != nil }) {
+    if let named = matching.first(where: {
+      $0.displayName.range(of: query, options: options) != nil
+    }) {
       return named.id
     }
     guard let chat = matching.first(where: { !$0.isGroup }) ?? matching.first else {
-      throw AppFailure("No conversation matches “\(query)”. Use list_chats to find it.", code: "not_found")
+      throw AppFailure(
+        "No conversation matches “\(query)”. Use list_chats to find it.", code: "not_found")
     }
     return chat.id
   }
@@ -188,8 +194,12 @@ struct Messages {
     }
     if let group = p.bool("is_group") { chats = chats.filter { $0.isGroup == group } }
     if p.bool("unread_only") == true { chats = chats.filter { $0.unread > 0 } }
-    if let after = try p.date("active_after") { chats = chats.filter { $0.last >= Dates.apple(after) } }
-    if let before = try p.date("active_before") { chats = chats.filter { $0.last < Dates.apple(before) } }
+    if let after = try p.date("active_after") {
+      chats = chats.filter { $0.last >= Dates.apple(after) }
+    }
+    if let before = try p.date("active_before") {
+      chats = chats.filter { $0.last < Dates.apple(before) }
+    }
     let (limit, offset) = p.page(30, max: 500)
     let page = Array(chats.dropFirst(offset).prefix(limit))
     var out: [Object] = []
@@ -280,11 +290,15 @@ struct Messages {
         q.add("au_match(\(text),?,?)", search, sensitive ? 3 : 2)
       } else {
         let terms = match == "phrase" ? [search] : TextMatch.terms(search)
-        guard terms.count <= 32 else { throw AppFailure("Use at most 32 search terms.", code: "invalid") }
+        guard terms.count <= 32 else {
+          throw AppFailure("Use at most 32 search terms.", code: "invalid")
+        }
         if !terms.isEmpty {
           let one = "au_match(\(text),?,\(sensitive ? 1 : 0))"
           q.clauses.append(
-            "(" + Array(repeating: one, count: terms.count).joined(separator: match == "any_word" ? " OR " : " AND ") + ")")
+            "("
+              + Array(repeating: one, count: terms.count).joined(
+                separator: match == "any_word" ? " OR " : " AND ") + ")")
           q.args.append(contentsOf: terms)
         }
       }
@@ -303,7 +317,9 @@ struct Messages {
     let ids = rows.compactMap { $0["id"] as? Int64 }
     guard !ids.isEmpty else { return [] }
     var files: [Int64: [Object]] = [:]
-    let withFiles = rows.filter { ($0["has_attachments"] as? Int64 ?? 0) != 0 }.compactMap { $0["id"] as? Int64 }
+    let withFiles = rows.filter { ($0["has_attachments"] as? Int64 ?? 0) != 0 }.compactMap {
+      $0["id"] as? Int64
+    }
     if !withFiles.isEmpty {
       for r in try db.rows(
         "SELECT ma.message_id,\(attachmentFields) FROM message_attachment_join ma JOIN attachment a ON a.ROWID=ma.attachment_id WHERE ma.message_id IN (\(withFiles.map(String.init).joined(separator: ","))) ORDER BY a.ROWID"
@@ -340,7 +356,8 @@ struct Messages {
       o["is_read"] = (r["is_read"] as? Int64 ?? 0) != 0
     }
     if let text = r["text"] as? String {
-      o["text"] = text.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+      o["text"] = text.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(
+        in: .whitespacesAndNewlines)
     }
     if let subject = r["subject"] as? String, !subject.isEmpty { o["subject"] = subject }
     if let service = r["service"] as? String { o["service"] = service }
@@ -348,7 +365,9 @@ struct Messages {
     if let delivered = r["delivered_raw"] as? Int64, delivered > 0, mine {
       o["delivered_at"] = Dates.string(apple: delivered)
     }
-    if let edited = r["edited_raw"] as? Int64, edited > 0 { o["edited_at"] = Dates.string(apple: edited) }
+    if let edited = r["edited_raw"] as? Int64, edited > 0 {
+      o["edited_at"] = Dates.string(apple: edited)
+    }
     if let retracted = r["retracted_raw"] as? Int64, retracted > 0 {
       o["unsent_at"] = Dates.string(apple: retracted)
     }
@@ -358,19 +377,25 @@ struct Messages {
     }
     if (r["is_audio"] as? Int64 ?? 0) != 0 { o["kind"] = "voice message" }
     if let app = r["app"] as? String, !app.isEmpty {
-      o["kind"] = app.contains("URLBalloonProvider") ? "link preview" : "app message (\(app.components(separatedBy: ":").last ?? app))"
+      o["kind"] =
+        app.contains("URLBalloonProvider")
+        ? "link preview" : "app message (\(app.components(separatedBy: ":").last ?? app))"
     }
     if let type = r["reaction_type"] as? Int64, (2000...3999).contains(type) {
       let index = Int(type % 1000)
       let name = index < Self.reactionNames.count ? Self.reactionNames[index] : "reacted"
       o["reaction"] = (type >= 3000 ? "removed " : "") + name
       if let emoji = r["reaction_emoji"] as? String { o["reaction_emoji"] = emoji }
-      if let target = r["reaction_target"] as? String { o["reaction_to_guid"] = Self.target(target) }
+      if let target = r["reaction_target"] as? String {
+        o["reaction_to_guid"] = Self.target(target)
+      }
     }
     if let item = r["item_type"] as? Int64, item != 0 {
       switch item {
       case 1: o["event"] = "participants changed"
-      case 2: o["event"] = "conversation renamed" + ((r["group_title"] as? String).map { " to “\($0)”" } ?? "")
+      case 2:
+        o["event"] =
+          "conversation renamed" + ((r["group_title"] as? String).map { " to “\($0)”" } ?? "")
       case 3: o["event"] = "left the conversation or changed its photo"
       default: o["event"] = "conversation event \(item)"
       }
@@ -389,7 +414,8 @@ struct Messages {
     guard !guids.isEmpty else { return [:] }
     var variants: [Any] = []
     for guid in guids {
-      variants.append(contentsOf: ["p:0/\(guid)", "p:1/\(guid)", "p:2/\(guid)", "bp:\(guid)"] as [Any])
+      variants.append(
+        contentsOf: ["p:0/\(guid)", "p:1/\(guid)", "p:2/\(guid)", "bp:\(guid)"] as [Any])
     }
     var state: [String: [String: Object]] = [:]
     for chunk in stride(from: 0, to: variants.count, by: 4000) {
@@ -407,14 +433,16 @@ struct Messages {
         guard let raw = r["target"] as? String, let type = r["type"] as? Int64 else { continue }
         let target = Self.target(raw)
         let mine = (r["is_from_me"] as? Int64 ?? 0) != 0
-        let who = mine ? "me" : (book.name(r["handle"] as? String) ?? r["handle"] as? String ?? "unknown")
+        let who =
+          mine ? "me" : (book.name(r["handle"] as? String) ?? r["handle"] as? String ?? "unknown")
         let index = Int(type % 1000)
         let key = "\(who)|\(index)|\(r["emoji"] as? String ?? "")"
         if type >= 3000 {
           state[target]?.removeValue(forKey: key)
         } else {
           var entry: Object = [
-            "reaction": index < Self.reactionNames.count ? Self.reactionNames[index] : "reacted", "from": who,
+            "reaction": index < Self.reactionNames.count ? Self.reactionNames[index] : "reacted",
+            "from": who,
           ]
           if let emoji = r["emoji"] as? String { entry["emoji"] = emoji }
           state[target, default: [:]][key] = entry
@@ -473,9 +501,11 @@ struct Messages {
     ]
   }
 
-  private func neighbors(of message: Object, count: Int, _ p: Params) throws -> ([Object], [Object]) {
+  private func neighbors(of message: Object, count: Int, _ p: Params) throws -> ([Object], [Object])
+  {
     guard let chat = message["chat_id"] as? Int64, let id = message["id"] as? Int64,
-      let anchor = try db.rows("SELECT date FROM message WHERE ROWID=?", [id]).first?["date"] as? Int64
+      let anchor = try db.rows("SELECT date FROM message WHERE ROWID=?", [id]).first?["date"]
+        as? Int64
     else { return ([], []) }
     let extra = p.bool("include_reactions") == true ? "" : " AND \(notReaction)"
     let before = try db.rows(
@@ -489,11 +519,15 @@ struct Messages {
 
   private func transcript(_ p: Params) throws -> Object {
     guard let chat = try chatID(p, required: true) else { return [:] }
-    var q = try filters(Params(p.raw.filter { !["chat", "chat_id", "before", "after"].contains($0.key) }))
+    var q = try filters(
+      Params(p.raw.filter { !["chat", "chat_id", "before", "after"].contains($0.key) }))
     q.add("j.chat_id=?", chat)
     let limit = p.page(50, max: 1000).limit
     func anchor(_ id: Int) throws -> Int64 {
-      guard let date = try db.rows("SELECT date FROM message WHERE ROWID=?", [id]).first?["date"] as? Int64 else {
+      guard
+        let date = try db.rows("SELECT date FROM message WHERE ROWID=?", [id]).first?["date"]
+          as? Int64
+      else {
         throw AppFailure("Message \(id) not found.", code: "not_found")
       }
       return date
@@ -508,8 +542,12 @@ struct Messages {
       b.add("(m.date<? OR (m.date=? AND m.ROWID<?))", date, date, around)
       var a = q
       a.add("(m.date>? OR (m.date=? AND m.ROWID>=?))", date, date, around)
-      let before = try db.rows("SELECT \(fields) \(base) \(b.sql) ORDER BY m.date DESC,m.ROWID DESC LIMIT ?", b.args + [half + 1])
-      let after = try db.rows("SELECT \(fields) \(base) \(a.sql) ORDER BY m.date,m.ROWID LIMIT ?", a.args + [limit - half + 1])
+      let before = try db.rows(
+        "SELECT \(fields) \(base) \(b.sql) ORDER BY m.date DESC,m.ROWID DESC LIMIT ?",
+        b.args + [half + 1])
+      let after = try db.rows(
+        "SELECT \(fields) \(base) \(a.sql) ORDER BY m.date,m.ROWID LIMIT ?",
+        a.args + [limit - half + 1])
       older = before.count > half
       newer = after.count > limit - half
       rows = Array(before.prefix(half).reversed()) + Array(after.prefix(limit - half))
@@ -524,12 +562,17 @@ struct Messages {
         let date = try anchor(id)
         q.add("(m.date>? OR (m.date=? AND m.ROWID>?))", date, date, id)
       }
-      let forward = (p.raw["after"] != nil || p.raw["after_id"] != nil) && p.raw["before"] == nil && p.raw["before_id"] == nil
+      let forward =
+        (p.raw["after"] != nil || p.raw["after_id"] != nil) && p.raw["before"] == nil
+        && p.raw["before_id"] == nil
       let order = forward ? "ASC" : "DESC"
       let fetched = try db.rows(
-        "SELECT \(fields) \(base) \(q.sql) ORDER BY m.date \(order),m.ROWID \(order) LIMIT ?", q.args + [limit + 1])
+        "SELECT \(fields) \(base) \(q.sql) ORDER BY m.date \(order),m.ROWID \(order) LIMIT ?",
+        q.args + [limit + 1])
       rows = Array(fetched.prefix(limit))
-      if forward { newer = fetched.count > limit } else {
+      if forward {
+        newer = fetched.count > limit
+      } else {
         older = fetched.count > limit
         rows.reverse()
       }
@@ -539,7 +582,8 @@ struct Messages {
       "chat": info.map(describe) ?? ["chat_id": chat],
       "messages": try decorate(rows),
       "has_older": older, "has_newer": newer,
-      "hint": "Page back with before_id = the first message's id, forward with after_id = the last one's.",
+      "hint":
+        "Page back with before_id = the first message's id, forward with after_id = the last one's.",
     ]
   }
 
@@ -578,7 +622,8 @@ struct Messages {
     q.add("m.is_from_me=0 AND m.is_read=0")
     let limit = p.page(100, max: 1000).limit
     let rows = try db.rows(
-      "SELECT \(fields) \(base) \(q.sql) ORDER BY m.date DESC,m.ROWID DESC LIMIT ?", q.args + [limit + 1])
+      "SELECT \(fields) \(base) \(q.sql) ORDER BY m.date DESC,m.ROWID DESC LIMIT ?",
+      q.args + [limit + 1])
     let messages = try decorate(Array(rows.prefix(limit)))
     var order: [Int64] = []
     var grouped: [Int64: [Object]] = [:]
@@ -596,14 +641,17 @@ struct Messages {
         ]
       },
       "count": messages.count, "truncated": rows.count > limit,
-      "note": "Read state is what this Mac knows; messages read on another device usually sync as read.",
+      "note":
+        "Read state is what this Mac knows; messages read on another device usually sync as read.",
     ]
   }
 
   private func attachments(_ p: Params) throws -> Object {
     var q = try filters(Params(p.raw.filter { $0.key != "type" }))
     if let type = p.string("type"), let clause = mimeClause(type) { q.add(clause) }
-    if let name = p.string("filename") { q.add("au_match(coalesce(a.transfer_name,a.filename,''),?,0)", name) }
+    if let name = p.string("filename") {
+      q.add("au_match(coalesce(a.transfer_name,a.filename,''),?,0)", name)
+    }
     if p.bool("include_stickers") != true, attachmentColumns.contains("is_sticker") {
       q.add("coalesce(a.is_sticker,0)=0")
     }
@@ -626,7 +674,8 @@ struct Messages {
       if let chat = r["chat_id"] as? Int64 { o["chat"] = names[chat] }
       if let date = r["date_raw"] as? Int64 { o["date"] = Dates.string(apple: date) }
       let handle = r["handle"] as? String
-      o["from"] = (r["is_from_me"] as? Int64 ?? 0) != 0 ? "me" : (book.name(handle) ?? handle ?? "unknown")
+      o["from"] =
+        (r["is_from_me"] as? Int64 ?? 0) != 0 ? "me" : (book.name(handle) ?? handle ?? "unknown")
       return o
     }
     return [
@@ -666,7 +715,9 @@ struct Messages {
     var buckets: [String: Bucket] = [:]
     var chatNames: [Int64: String] = [:]
     if by == "chat" {
-      for chat in try loadChats(ids: rows.compactMap { $0["bucket"] as? Int64 }) { chatNames[chat.id] = name(of: chat) }
+      for chat in try loadChats(ids: rows.compactMap { $0["bucket"] as? Int64 }) {
+        chatNames[chat.id] = name(of: chat)
+      }
     }
     let weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
     for r in rows {
@@ -738,7 +789,9 @@ struct Params {
   func date(_ key: String) throws -> Date? {
     guard let value = string(key) else { return nil }
     guard let date = Dates.parse(value) else {
-      throw AppFailure("Invalid date for \(key): use ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00:00+00:00.", code: "invalid")
+      throw AppFailure(
+        "Invalid date for \(key): use ISO 8601, e.g. 2026-12-01 or 2026-12-01T09:00:00+00:00.",
+        code: "invalid")
     }
     return date
   }
@@ -762,7 +815,9 @@ enum Dates {
     return string(Date(timeIntervalSinceReferenceDate: seconds))
   }
 
-  static func apple(_ date: Date) -> Int64 { Int64((date.timeIntervalSinceReferenceDate * 1e9).rounded()) }
+  static func apple(_ date: Date) -> Int64 {
+    Int64((date.timeIntervalSinceReferenceDate * 1e9).rounded())
+  }
 
   /// ISO 8601 with or without a time, offset or fractional seconds. Dates without an offset are local.
   static func parse(_ value: String) -> Date? {
@@ -776,7 +831,8 @@ enum Dates {
     let local = DateFormatter()
     local.locale = Locale(identifier: "en_US_POSIX")
     local.timeZone = .current
-    for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] {
+    for format in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"]
+    {
       local.dateFormat = format
       if let date = local.date(from: value) { return date }
     }

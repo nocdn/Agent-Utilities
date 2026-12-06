@@ -61,6 +61,13 @@ function markdownToHTML(md) {
         if (item) {
             const indent = item[1].replace(/\t/g, "    ").length;
             const tag = /\d/.test(item[2]) ? "ol" : "ul";
+            const box = item[3] ? (item[4] === " " ? "☐ " : "☑ ") : "";
+            if (tag === "ol") {
+                // Notes turns imported <ol> into bullets, so numbered items keep their numbers as text.
+                closeLists(indent);
+                out.push("<div>" + "&nbsp;".repeat(indent * 2) + item[2].replace(")", ".") + " " + box + inlineMarkdown(item[5]) + "</div>");
+                continue;
+            }
             closeLists(indent + 1);
             if (!lists.length || lists[lists.length - 1].indent < indent) {
                 out.push("<" + tag + ">");
@@ -69,7 +76,6 @@ function markdownToHTML(md) {
                 out.push("</" + lists.pop().tag + ">", "<" + tag + ">");
                 lists.push({tag, indent});
             }
-            const box = item[3] ? (item[4] === " " ? "☐ " : "☑ ") : "";
             out.push("<li>" + box + inlineMarkdown(item[5]) + "</li>");
             continue;
         }
@@ -80,7 +86,7 @@ function markdownToHTML(md) {
             const text = inlineMarkdown(heading[2]);
             out.push(level <= 3 ? "<div><h" + level + ">" + text + "</h" + level + "></div>" : "<div><b>" + text + "</b></div>");
         } else if (/^\s*>\s?/.test(line)) {
-            out.push("<blockquote><div>" + (inlineMarkdown(line.replace(/^\s*>\s?/, "")) || "<br>") + "</div></blockquote>");
+            out.push("<div><i>" + (inlineMarkdown(line.replace(/^\s*>\s?/, "")) || "<br>") + "</i></div>");
         } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
             out.push("<div><br></div>");
         } else {
@@ -97,12 +103,20 @@ function textToHTML(text) {
 
 function htmlToMarkdown(html) {
     let s = String(html).replace(/\r?\n/g, "");
+    // Notes stores Title/Heading/Subheading as bold text in a larger font size.
+    s = s.replace(/<div>((?:<(?:b|font|span)\b[^>]*>)+)([\s\S]*?)((?:<\/(?:b|font|span)>)+)(<br>)?<\/div>/gi, (m, open, inner, close) => {
+        const size = +((open.match(/font-size:\s*(\d+)px/i) || [])[1] || 0);
+        if (size < 15 || /<div/i.test(inner) || !/<b\b/i.test(open)) return m;
+        const level = size >= 22 ? 1 : size >= 17 ? 2 : 3;
+        return "<div><h" + level + ">" + inner.replace(/<\/?(b|font|span)\b[^>]*>/gi, "") + "</h" + level + "></div>";
+    });
     s = s.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (m, inner) => {
         const rows = [];
         for (const r of inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
             rows.push([...r[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => htmlToMarkdown(c[1]).replace(/\n+/g, " ").replace(/\|/g, "\\|").trim()));
         }
         if (!rows.length) return "";
+        rows[0] = rows[0].map(c => c.replace(/^\*\*([\s\S]*)\*\*$/, "$1"));
         const width = Math.max(...rows.map(r => r.length));
         const line = r => "| " + Array.from({length: width}, (_, i) => r[i] || "").join(" | ") + " |";
         return "<div>\u0001" + [line(rows[0]), "| " + Array(width).fill("---").join(" | ") + " |"].concat(rows.slice(1).map(line)).join("\u0002") + "</div>";
@@ -110,6 +124,15 @@ function htmlToMarkdown(html) {
     let out = "";
     const lists = [];
     const links = [];
+    const fonts = [];
+    let code = 0, codeStart = 0;
+    // Monospaced runs (<tt>, or a Courier/Menlo font) become `code`; nested runs share one pair.
+    const codeOpen = () => { if (code++ === 0) { codeStart = out.length; out += "`"; } };
+    const codeClose = () => {
+        if (code === 0 || --code > 0) return;
+        const inner = out.slice(codeStart + 1);
+        out = inner.trim() ? out + "`" : out.slice(0, codeStart) + inner;
+    };
     const newline = () => { if (out && !out.endsWith("\n")) out += "\n"; };
     for (const token of s.match(/<[^>]+>|[^<]+/g) || []) {
         if (token[0] !== "<") { out += decodeEntities(token); continue; }
@@ -127,7 +150,15 @@ function htmlToMarkdown(html) {
             case "b": case "strong": out += "**"; break;
             case "i": case "em": out += "*"; break;
             case "strike": case "s": case "del": out += "~~"; break;
-            case "tt": case "code": case "pre": out += "`"; break;
+            case "tt": case "code": case "pre": if (close) codeClose(); else codeOpen(); break;
+            case "font":
+                if (close) { if (fonts.pop()) codeClose(); }
+                else {
+                    const mono = /face="[^"]*(courier|menlo|monaco|mono)/i.test(token);
+                    fonts.push(mono);
+                    if (mono) codeOpen();
+                }
+                break;
             case "ul": case "ol":
                 if (close) { lists.pop(); if (!lists.length) newline(); }
                 else { lists.push({tag, n: 0}); }
@@ -146,8 +177,17 @@ function htmlToMarkdown(html) {
             case "img": out += "[image]"; break;
         }
     }
-    return out.replace(/\u0001/g, "\n").replace(/\u0002/g, "\n").replace(/\*\*(\s*)\*\*/g, "$1").replace(/`(\s*)`/g, "$1")
+    return out.replace(/\u0001/g, "\n").replace(/\u0002/g, "\n").replace(/\*\*(\s*)\*\*/g, "$1")
         .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/// Replaces the first line, keeping its formatting when it is a single run of text.
+function retitle(html, title) {
+    const first = html.match(/^\s*<div>[\s\S]*?<\/div>/i);
+    const heading = "<div><h1>" + escapeHTML(title) + "</h1></div>";
+    if (!first) return heading + html;
+    const run = first[0].match(/^(\s*<div>(?:<[^\/][^>]*>)*)([^<]+)((?:<\/[^>]+>)*(?:<br>)?<\/div>)$/i);
+    return (run ? run[1] + escapeHTML(title) + run[3] : heading) + html.slice(first[0].length);
 }
 
 function toHTML(body, format) {
@@ -291,16 +331,24 @@ function notesCommand(command, p) {
             f.ref.name = name;
             return {id: f.ref.id(), name: f.ref.name(), account: f.account};
         }
-        // Notes keeps obsolete child specifiers after a subfolder is moved to Trash.
-        // Count only live children that still belong to the selected folder.
-        let notes = 0, subfolders = 0;
-        for (const child of f.ref.notes()) available(child, c => { if (c.container().id() === f.id) notes++; });
-        for (const child of f.ref.folders()) available(child, c => { if (c.container().id() === f.id) subfolders++; });
-        if ((notes || subfolders) && p.include_notes !== true) {
-            fail("invalid", "“" + f.path + "” contains " + notes + " notes and " + subfolders + " subfolders. Pass include_notes: true to delete them too (they go to Recently Deleted).");
+        // Notes keeps obsolete child specifiers after a subfolder is moved to Trash, so only live
+        // children that still belong to each folder count.
+        const notes = [], subfolders = [];
+        function collect(ref) {
+            const id = ref.id();
+            for (const child of ref.notes()) available(child, c => { if (c.container().id() === id) notes.push(c); });
+            for (const child of ref.folders()) available(child, c => { if (c.container().id() === id) { subfolders.push(c); collect(c); } });
         }
+        collect(f.ref);
+        if ((notes.length || subfolders.length) && p.include_notes !== true) {
+            fail("invalid", "“" + f.path + "” contains " + notes.length + " notes and " + subfolders.length + " subfolders. Pass include_notes: true to delete them too (the notes go to Recently Deleted).");
+        }
+        // Deleting a folder through scripting erases its notes permanently; deleting each note first
+        // keeps them recoverable in Recently Deleted.
+        for (const n of notes) app.delete(n);
+        for (const sub of subfolders.reverse()) available(sub, c => app.delete(c));
         app.delete(f.ref);
-        return {deleted: true, folder: f.path, notes_moved_to_recently_deleted: notes, subfolders};
+        return {deleted: true, folder: f.path, notes_moved_to_recently_deleted: notes.length, subfolders_deleted: subfolders.length};
     }
 
     if (command === "create_note") {
@@ -368,9 +416,11 @@ function notesCommand(command, p) {
         }
         const hasBody = p.body !== undefined && p.body !== null;
         const edits = p.edits || [];
-        if (hasBody || edits.length) {
-            if (n.attachments.length) fail("invalid", "This note contains attachments (images, files or drawings), which rewriting it would remove. Only the title can be changed.");
+        if (!hasBody && !edits.length && !p.title) fail("invalid", "Nothing to change: pass body, edits or title.");
+        {
             let html = n.body();
+            const tables = (html.match(/<object>\s*<table/gi) || []).length;
+            if (n.attachments.length > tables) fail("invalid", "This note contains attachments (images, files, drawings or links with previews), which rewriting it would remove, so it can't be changed remotely.");
             const changes = [];
             for (const edit of edits) {
                 const find = escapeHTML(edit.find);
@@ -397,12 +447,11 @@ function notesCommand(command, p) {
                     html = html + added;
                 }
             }
+            // Notes' name property doesn't reliably rename a note: the title is the first line of the body.
+            if (p.title && !(hasBody && (p.mode || "append") === "replace")) html = retitle(html, p.title);
             n.body = html;
-            if (p.title && !(hasBody && (p.mode || "append") === "replace")) n.name = p.title;
             return {...summary(n, f), edits: changes.length ? changes : undefined};
         }
-        if (p.title) { n.name = p.title; return summary(n, f); }
-        fail("invalid", "Nothing to change: pass body, edits or title.");
     }
 
     if (!["list_notes", "search_notes"].includes(command)) fail("unknown_command", "Unknown Notes tool " + command + ".");
