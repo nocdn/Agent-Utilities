@@ -110,6 +110,22 @@ curl -s https://your-host/mcp -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_current_location","arguments":{}}}'
 ```
 
+### Executor
+
+[`executor/`](executor) is the source of the Executor app that connects agents (for example ChatGPT with the Executor plugin) to this server. It keeps the server's own title and instructions and adds two things agents see:
+
+- a description beside the tools, telling agents to prefer their own built-in browser and switch to the `browser_*` tools when a website blocks it, since those drive a real Chrome on a home connection
+- the `browser-fallback` skill ([`SKILL.md`](executor/skills/browser-fallback/SKILL.md)), which explains how
+
+The copy here has `YOUR_AUTH_TOKEN` in place of the token. To change the live app, install Executor's CLI (`npm i -g executor@beta`), sign in with `executor apps login`, and find the app's id with `executor apps list`. Then:
+
+```sh
+executor apps source --app <app id> --out /tmp/agent-utilities-app   # the live source, with the real URL
+# Copy in your edits, keeping the real URL in index.ts.
+executor apps commit --app <app id> --files /tmp/agent-utilities-app --expected <current commit> --message "…"
+executor apps deploy --app <app id> --commit <new commit>
+```
+
 ## The iPhone app
 
 ```sh
