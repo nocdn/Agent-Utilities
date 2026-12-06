@@ -1,6 +1,14 @@
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
+import {
+  annotationsFor,
+  deviceToolTimeoutMs,
+  prefixToolNames,
+  toolOutput,
+  withDeviceProperty,
+  type ToolContent,
+} from "./deviceTools";
 
 /**
  * A small, dependency-free MCP server speaking the Streamable HTTP transport in stateless mode:
@@ -34,12 +42,13 @@ interface Tool {
   title: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
   run: (args: any) => Promise<ToolResult>;
 }
 
 interface ToolResult {
-  content: { type: "text"; text: string }[];
+  content: ToolContent[];
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
@@ -132,7 +141,7 @@ function outcomeResult(outcome: LocationOutcome): ToolResult {
 
 
 function noDevice(hub: DeviceHub, query: string | undefined, tool: string): ToolResult {
-  const onMac = macCommandNames.has(tool);
+  const onMac = macCommandNames.has(tool) || hub.toolsets().some(({ toolset }) => tool.startsWith(toolset.prefix));
   const named = query ? hub.find(query) : undefined;
   let message: string;
   if (named) message = `${named.name} can't run ${tool}. ${onMac ? "It needs the Agent Utilities app on a Mac." : "It needs the Agent Utilities app on an iPhone."} Leave out device to pick one automatically.`;
@@ -511,6 +520,94 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     ...commandTools(hub, config, deviceProperty),
   ];
 
+  /** Tools devices declare themselves (the Mac's browser tools), named with their toolset's prefix. */
+  function deviceTools(): Tool[] {
+    const seen = new Set(tools.map((t) => t.name));
+    const list: Tool[] = [];
+    for (const { toolset } of hub.toolsets()) {
+      const label = toolset.prefix.slice(0, -1).replace(/^./, (c) => c.toUpperCase());
+      for (const spec of toolset.tools) {
+        const name = toolset.prefix + spec.name;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        list.push({
+          name,
+          title: `${label}: ${spec.name.replace(/_/g, " ")}`,
+          description: spec.description,
+          inputSchema: withDeviceProperty(spec.inputSchema, deviceProperty),
+          ...(spec.outputSchema ? { outputSchema: spec.outputSchema } : {}),
+          annotations: annotationsFor(spec.name),
+          run: (args) => runDeviceTool(name, spec.name, args),
+        });
+      }
+    }
+    return list;
+  }
+
+  async function runDeviceTool(name: string, tool: string, args: any): Promise<ToolResult> {
+    const { device: deviceQuery, ...params } = args && typeof args === "object" && !Array.isArray(args) ? args : ({} as Record<string, unknown>);
+    const device = hub.find(deviceQuery, name);
+    if (!device) return noDevice(hub, deviceQuery, name);
+    console.log(new Date().toISOString(), "[mcp]", `device tool ${name} on ${device.name}`);
+    if (tool === "handoff" || tool === "demonstrate") void tellPhone(device, tool, params);
+    const outcome = await hub.runCommand(device, name, params, {
+      timeoutMs: deviceToolTimeoutMs(tool, params),
+      userResponseMs: config.userResponseMs,
+    });
+    if (outcome.status === "ok") return toolOutput(outcome.result);
+    const mac = device.platform === "macOS";
+    const message =
+      outcome.code === "offline" && mac
+        ? `${device.name} isn't connected right now: the Mac may be asleep or offline, or Agent Utilities isn't running on it.`
+        : outcome.code === "timeout" && mac
+          ? `${device.name} didn't answer within ${Math.round(outcome.latencyMs / 1000)}s. The call may still be running there: check the page (${toolsetPrefix(name)}snapshot) before repeating it.`
+          : outcome.message;
+    return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message }, true);
+  }
+
+  function toolsetPrefix(name: string): string {
+    return name.slice(0, name.indexOf("_") + 1);
+  }
+
+  /** A handoff waits for the user at the Mac, who may be away from it: tell them on the iPhone too. */
+  async function tellPhone(mac: DeviceRecord, tool: string, params: Record<string, unknown>) {
+    const phone = hub.list().find((d) => d.push && d.id !== mac.id && hub.supports(d, "send_notification"));
+    if (!phone) return;
+    const asked = typeof params.message === "string" ? params.message.trim() : "";
+    const demonstrate = tool === "demonstrate";
+    try {
+      await hub.sendNotification(phone, {
+        title: demonstrate ? "Your agent wants you to show it something" : "Your agent needs you in Chrome",
+        body: `${asked || (demonstrate ? "Show the agent a step in Chrome." : "Finish a step in Chrome for the agent.")}\nOn ${mac.name}: click Continue on the page when you're done.`,
+        interruptionLevel: "time_sensitive",
+        thread: "browser-handoff",
+        sender: "Agent Utilities",
+      });
+    } catch (error) {
+      console.log(new Date().toISOString(), "[mcp]", `handoff notification failed: ${String(error)}`);
+    }
+  }
+
+  /** The server instructions, plus each declared toolset's own notes with its tool names prefixed. */
+  function instructions(): string {
+    const sections = [INSTRUCTIONS];
+    const seen = new Set<string>();
+    for (const { device, toolset } of hub.toolsets()) {
+      if (seen.has(toolset.prefix) || toolset.tools.length === 0) continue;
+      seen.add(toolset.prefix);
+      const example = toolset.tools[0]?.name ?? "navigate";
+      sections.push(
+        `${toolset.prefix}* tools are run by ${device.name} through ${toolset.source}. Their descriptions name each other without the prefix (${example} means ${toolset.prefix}${example}).` +
+          (toolset.instructions ? `\n${prefixToolNames(toolset.instructions, toolset)}` : ""),
+      );
+    }
+    return sections.join("\n");
+  }
+
+  function allTools(): Tool[] {
+    return [...tools, ...deviceTools()];
+  }
+
   async function dispatch(message: JsonRpcRequest): Promise<unknown | null> {
     const isNotification = message.id === undefined || message.id === null;
     const reply = (result: unknown) => ({ jsonrpc: "2.0", id: message.id, result });
@@ -529,20 +626,36 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: SERVER_INFO,
-          instructions: INSTRUCTIONS,
+          instructions: instructions(),
         });
       }
       case "ping":
         return reply({});
       case "tools/list":
         return reply({
-          tools: tools.map(({ run, ...definition }) => definition),
+          tools: allTools().map(({ run, ...definition }) => definition),
         });
       case "tools/call": {
-        const tool = tools.find((t) => t.name === message.params?.name);
+        const tool = allTools().find((t) => t.name === message.params?.name);
+        if (!tool && String(message.params?.name ?? "").startsWith("browser_")) {
+          return reply(
+            jsonResult(
+              {
+                status: "error",
+                code: "feature_disabled",
+                message:
+                  "No Mac offers browser tools right now: Control Chrome is off in Agent Utilities on the Mac, or browse isn't set up there. Check list_devices, or ask the user.",
+              },
+              true,
+            ),
+          );
+        }
         if (!tool) return fail(-32602, `Unknown tool: ${message.params?.name}`);
         try {
-          console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, JSON.stringify(message.params?.arguments ?? {}));
+          const args = message.params?.arguments ?? {};
+          // Browser calls can carry typed passwords and whole files: log which arguments came, not their values.
+          const shown = tool.name.startsWith("browser_") ? Object.keys(args).join(",") : JSON.stringify(args);
+          console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);
           return reply(await tool.run(message.params?.arguments ?? {}));
         } catch (error) {
           return reply({ content: [{ type: "text", text: `Tool failed: ${String(error)}` }], isError: true });

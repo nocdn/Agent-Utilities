@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { Apns, ApnsEnvironment, PushResult } from "./apns";
+import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 
 export interface DevicePermissions {
   /** notDetermined | restricted | denied | whenInUse | always */
@@ -28,6 +29,8 @@ export interface DeviceRecord {
   push?: { token: string; environment: ApnsEnvironment };
   /** Tool names this device can run (reported in hello). Older iPhone builds don't send it. */
   capabilities?: string[];
+  /** Tools the device declares itself (the Mac's browser tools), listed to agents with their prefix. */
+  toolsets?: DeviceToolset[];
   lastSeenAt: string;
 }
 
@@ -189,6 +192,11 @@ export class DeviceHub {
     return [...this.devices.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
   }
 
+  /** Every toolset devices declared, the most recently seen device first. */
+  toolsets(): { device: DeviceRecord; toolset: DeviceToolset }[] {
+    return this.list().flatMap((device) => (device.toolsets ?? []).map((toolset) => ({ device, toolset })));
+  }
+
   /** Finds a device by id or (partial, case-insensitive) name. Defaults to the most recently seen device. */
   supports(device: DeviceRecord, capability: string): boolean {
     if (device.capabilities) return device.capabilities.includes(capability);
@@ -294,6 +302,8 @@ export class DeviceHub {
       battery: message.battery ?? existing?.battery,
       timeZone: info.timeZone ?? existing?.timeZone,
       capabilities: Array.isArray(message.capabilities) ? message.capabilities.map(String) : existing?.capabilities,
+      // A device that sends the field states its toolsets (an empty list removes them); older builds don't send it.
+      toolsets: "toolsets" in message ? sanitizeToolsets(message.toolsets) : existing?.toolsets,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }

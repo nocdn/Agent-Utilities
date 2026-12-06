@@ -2,12 +2,17 @@ import { timingSafeEqual } from "node:crypto";
 import { Apns } from "./apns";
 import { loadConfig } from "./config";
 import { DeviceHub, type DeviceSocketData } from "./devices";
+import { FileShelf } from "./files";
 import { createMcpHandler } from "./mcp";
 
 const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
 const hub = new DeviceHub(config.dataDir, apns);
 const handleMcp = createMcpHandler(hub, config);
+const shelf = new FileShelf(config.dataDir);
+setInterval(() => shelf.sweep(), 3600_000);
+/** Largest file a device can hand over as a download link (a long browser recording). */
+const MAX_FILE_BYTES = 1024 ** 3;
 
 function tokenMatches(provided: string): boolean {
   const a = Buffer.from(provided);
@@ -21,6 +26,13 @@ function isAuthorized(req: Request, url: URL): boolean {
   return tokenMatches(provided);
 }
 
+/** The address agents reach this server at, behind a TLS proxy too. */
+function publicOrigin(req: Request, url: URL): string {
+  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? url.protocol.replace(":", "");
+  return `${proto}://${host}`;
+}
+
 const unauthorized = () =>
   Response.json(
     { error: "unauthorized", message: "Send the server's AUTH_TOKEN as 'Authorization: Bearer <token>' or '?token=<token>'." },
@@ -32,6 +44,8 @@ const server = Bun.serve<DeviceSocketData>({
   hostname: config.host,
   // Tool calls can wait up to two minutes for the phone.
   idleTimeout: 180,
+  // Devices upload files for download links (see /device/files).
+  maxRequestBodySize: MAX_FILE_BYTES + 1024 * 1024,
 
   async fetch(req, server) {
     const url = new URL(req.url);
@@ -48,6 +62,15 @@ const server = Bun.serve<DeviceSocketData>({
       });
     }
 
+    // Download links handed to agents: the unguessable id is the credential, and it expires.
+    if (url.pathname.startsWith("/files/") && (req.method === "GET" || req.method === "HEAD")) {
+      const file = shelf.serve(url.pathname.split("/")[2] ?? "");
+      return file ?? Response.json({ error: "not_found", message: "This link expired or never existed." }, { status: 404 });
+    }
+
+    // Browser tools can wait for the user (a handoff) for up to 15 minutes; the tools' own deadlines bound them.
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) server.timeout(req, 0);
+
     // For MCP clients that only accept a bare URL (no headers or query string): /mcp/<token>.
     if (url.pathname.startsWith("/mcp/")) {
       return tokenMatches(decodeURIComponent(url.pathname.slice(5))) ? handleMcp(req) : unauthorized();
@@ -62,6 +85,18 @@ const server = Bun.serve<DeviceSocketData>({
       case "/device/ws": {
         if (server.upgrade(req, { data: {} })) return undefined;
         return new Response("Expected a WebSocket upgrade", { status: 426 });
+      }
+
+      // A device hands over a file (a browser recording or screenshot) and gets a download link for agents.
+      case "/device/files": {
+        if (req.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+        server.timeout(req, 0);
+        try {
+          const saved = await shelf.put(req.body, url.searchParams.get("name") ?? "file", req.headers.get("content-type"), MAX_FILE_BYTES);
+          return Response.json({ ...saved, url: `${publicOrigin(req, url)}${saved.path}` });
+        } catch (error) {
+          return Response.json({ error: "upload_failed", message: (error as Error).message }, { status: 400 });
+        }
       }
 
       // HTTP twin of the WebSocket protocol, used when the app is woken in the background.
@@ -85,6 +120,8 @@ const server = Bun.serve<DeviceSocketData>({
   },
 
   websocket: {
+    // Screenshots and uploaded files travel inside messages.
+    maxPayloadLength: 64 * 1024 * 1024,
     idleTimeout: 90,
     sendPings: true,
     message(ws, raw) {
