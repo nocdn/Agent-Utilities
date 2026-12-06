@@ -222,6 +222,7 @@ struct Preferences: View {
   @AppStorage("writesEnabled") var writes = true
   @AppStorage("messagesEnabled") var messages = true
   @AppStorage("keepNotesSyncing") var keepNotes = true
+  @State var name = DeviceName.custom
   @State var server = UserDefaults.standard.string(forKey: "server") ?? ""
   @State var token = Credential.load()
   @State var error = ""
@@ -239,10 +240,12 @@ struct Preferences: View {
         Toggle("Read Messages", isOn: $messages)
       }
       Section {
+        TextField("Name", text: $name, prompt: Text(DeviceName.computer)).onSubmit(saveName)
         TextField("Server URL", text: $server)
         SecureField("Access token", text: $token)
         LabeledContent("Status", value: connection.status)
         Button("Save connection") {
+          saveName()
           guard let normalized = ServerAddress.normalize(server), !token.isEmpty else {
             error = "Enter the server address (https://…) and access token."
             return
@@ -260,10 +263,24 @@ struct Preferences: View {
       Section {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
-    }.formStyle(.grouped).frame(width: 355, height: 409)
+    }.formStyle(.grouped).frame(width: 355, height: 446)
       .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
       // Don't start with the server URL selected.
       .background(NoInitialFocus())
+      .onDisappear(perform: saveName)
+  }
+
+  /// Stores the name agents see (empty means the computer name) and tells the server.
+  private func saveName() {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    name = trimmed
+    guard trimmed != DeviceName.custom else { return }
+    if trimmed.isEmpty {
+      UserDefaults.standard.removeObject(forKey: "deviceName")
+    } else {
+      UserDefaults.standard.set(trimmed, forKey: "deviceName")
+    }
+    connection.sendStatus()
   }
 }
 

@@ -2,6 +2,7 @@ import AppKit
 import CoreServices
 import Foundation
 import ServiceManagement
+import SystemConfiguration
 
 @MainActor
 final class Connection: ObservableObject {
@@ -94,7 +95,7 @@ final class Connection: ObservableObject {
     return [
       "type": type,
       "device": [
-        "id": deviceID, "name": Host.current().localizedName ?? "Mac", "platform": "macOS",
+        "id": deviceID, "name": DeviceName.current, "platform": "macOS",
         "model": MacFeatures.model, "appVersion": version ?? "1.0",
         "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
         "timeZone": TimeZone.current.identifier,
@@ -219,6 +220,19 @@ enum ServerAddress {
     else { return nil }
     return text
   }
+}
+
+/// The name agents see: the one set in Settings, otherwise the computer name.
+enum DeviceName {
+  static var computer: String { (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac" }
+
+  static var custom: String {
+    UserDefaults.standard.string(forKey: "deviceName")?.trimmingCharacters(
+      in: .whitespacesAndNewlines)
+      ?? ""
+  }
+
+  static var current: String { custom.isEmpty ? computer : custom }
 }
 
 enum MacFeatures {
