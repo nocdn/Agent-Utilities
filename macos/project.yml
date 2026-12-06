@@ -14,6 +14,9 @@ targets:
         LSUIElement: true
         NSAppleEventsUsageDescription: Allow agents connected to your server to read and organize Apple Notes.
         NSContactsUsageDescription: Agent Utilities shows your agents contact names instead of phone numbers in Messages results.
+        # The OpenCode Browse relay listens on plain HTTP at 127.0.0.1.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     entitlements:
       path: AgentUtilities/AgentUtilities.entitlements
       properties:

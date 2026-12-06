@@ -169,7 +169,9 @@ final class Connection: ObservableObject {
 
   /// Who this Mac is, what it can run, and which permissions and switches are on (shown by list_devices).
   private func hello(_ type: String = "hello") async -> Object {
-    let features = await Task.detached { MacFeatures.report() }.value
+    var features = await Task.detached { MacFeatures.report() }.value
+    let browser = BrowserMonitor.shared
+    features["browser"] = browser.report()
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     return [
       "type": type,
@@ -179,7 +181,9 @@ final class Connection: ObservableObject {
         "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
         "timeZone": TimeZone.current.identifier,
       ],
-      "capabilities": Notes.commands + Messages.commands,
+      "capabilities": Notes.commands + Messages.commands + browser.capabilities,
+      // Tools this Mac defines itself: browse's, listed by the server as browser_*.
+      "toolsets": browser.toolsets,
       "permissions": ["features": features],
     ]
   }
@@ -214,9 +218,15 @@ final class Connection: ObservableObject {
       do {
         try await send(["type": "request_state", "requestId": id, "state": "running"], ws)
         guard socket === ws else { return }
-        let result: Object = try await withCheckedThrowingContinuation { continuation in
-          worker.async {
-            continuation.resume(with: Result { try Self.execute(cmd, params, id: id) })
+        let result: Object
+        if cmd.hasPrefix(Browse.prefix) {
+          // Browser calls run side by side (several agents, several tabs) and can wait minutes for the user.
+          result = try await Browse.run(cmd, params, id: id)
+        } else {
+          result = try await withCheckedThrowingContinuation { continuation in
+            worker.async {
+              continuation.resume(with: Result { try Self.execute(cmd, params, id: id) })
+            }
           }
         }
         reply["ok"] = true

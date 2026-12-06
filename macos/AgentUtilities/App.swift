@@ -28,10 +28,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let d = UserDefaults.standard
     d.register(defaults: [
       "notesEnabled": true, "messagesEnabled": true, "writesEnabled": true,
-      "keepNotesSyncing": true,
+      "keepNotesSyncing": true, "browserEnabled": false, "browserOpenChrome": true,
     ])
     do { try LocalSetup.importConnection() } catch { state.issue = error.localizedDescription }
+    let connection = state.connection
+    BrowserMonitor.shared.onChange = { [weak connection] in connection?.sendStatus() }
     state.connection.reconnect()
+    BrowserMonitor.shared.start()
     // Contacts access arrived after the first setup: ask once on launch instead of repeating setup.
     if d.bool(forKey: "setup") { Task { await ContactBook.requestAccess() } }
     NotesKeeper.shared.start()
@@ -171,7 +174,7 @@ struct Overview: View {
       VStack(alignment: .leading, spacing: 7) {
         Text("Agent Utilities").font(.largeTitle.bold())
         Text(
-          "Connect this Mac to your MCP server so your agents can work with Apple Notes and Messages."
+          "Connect this Mac to your MCP server so your agents can work with Apple Notes, Messages and Chrome."
         ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
       VStack(alignment: .leading, spacing: 10) {
@@ -222,6 +225,8 @@ struct Preferences: View {
   @AppStorage("writesEnabled") var writes = true
   @AppStorage("messagesEnabled") var messages = true
   @AppStorage("keepNotesSyncing") var keepNotes = true
+  @AppStorage("browserEnabled") var browser = false
+  @ObservedObject var monitor = BrowserMonitor.shared
   @State var name = DeviceName.custom
   @State var server = UserDefaults.standard.string(forKey: "server") ?? ""
   @State var token = Credential.load()
@@ -238,6 +243,30 @@ struct Preferences: View {
         .disabled(!notes)
         .onChange(of: keepNotes) { _, on in if on { NotesKeeper.shared.ensureRunning() } }
         Toggle("Read Messages", isOn: $messages)
+      }
+      Section {
+        Toggle(isOn: $browser) {
+          Text("Control Chrome")
+          Text("Lets agents browse in Chrome with OpenCode Browse.")
+        }
+        if browser {
+          Picker("Profile", selection: profile) {
+            ForEach(monitor.profiles) { Text($0.label).tag($0.directory) }
+          }
+          LabeledContent("Chrome") {
+            HStack(spacing: 8) {
+              Text(monitor.working ?? monitor.summary).lineLimit(1).truncationMode(.middle)
+                .help(monitor.working ?? monitor.summary)
+              if let step = monitor.step, monitor.working == nil {
+                Button(Self.title(step)) { monitor.perform(step) }.controlSize(.small)
+              }
+            }
+          }
+          if !monitor.issue.isEmpty {
+            Text(monitor.issue).font(.caption).foregroundStyle(.secondary)
+              .textSelection(.enabled)
+          }
+        }
       }
       Section {
         TextField("Name", text: $name, prompt: Text(DeviceName.computer)).onSubmit(saveName)
@@ -263,11 +292,35 @@ struct Preferences: View {
       Section {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
-    }.formStyle(.grouped).frame(width: 355, height: 446)
-      .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
-      // Don't start with the server URL selected.
-      .background(NoInitialFocus())
-      .onDisappear(perform: saveName)
+    }.formStyle(.grouped).frame(
+      width: 355, height: (browser ? 602 : 526) + (browser && !monitor.issue.isEmpty ? 36 : 0)
+    )
+    .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
+    .onChange(of: browser) { Task { await monitor.refresh() } }
+    .task { await monitor.refresh() }
+    // Don't start with the server URL selected.
+    .background(NoInitialFocus())
+    .onDisappear(perform: saveName)
+  }
+
+  /// The Chrome profile agents use (the one with the extension unless picked here).
+  private var profile: Binding<String> {
+    Binding(
+      get: { Chrome.chosen(in: monitor.profiles)?.directory ?? "" },
+      set: {
+        UserDefaults.standard.set($0, forKey: "browserProfile")
+        Task { await monitor.refresh() }
+      })
+  }
+
+  private static func title(_ step: BrowserMonitor.Step) -> String {
+    switch step {
+    case .install: "Install"
+    case .addExtension: "Add to Chrome"
+    case .enableExtension: "Turn On"
+    case .pair: "Pair"
+    case .openChrome: "Open Chrome"
+    }
   }
 
   /// Stores the name agents see (empty means the computer name) and tells the server.

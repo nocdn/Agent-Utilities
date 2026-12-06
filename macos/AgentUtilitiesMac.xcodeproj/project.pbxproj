@@ -11,6 +11,7 @@
 		392E0527A8C745F434D79B3E /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AB0C567E56A2DD30EE6C0F /* Connection.swift */; };
 		773B2F034750946A409A2666 /* Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFED4B7B016AAA46A062A4F0 /* Messages.swift */; };
 		C5544137874E48FBE9062C80 /* LocalSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0150F008EA619639B8396543 /* LocalSetup.swift */; };
+		D5EB552364CC98BC654D93FB /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D369C134964F7B6519A22060 /* Browser.swift */; };
 		DCC2AD27DE385A693A1C43C8 /* NotesBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C97ED82FFC5B8BB7D27EE544 /* NotesBackup.swift */; };
 		DEA2923A272FFA647AF90621 /* ReadDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0B455CB3D9644C512026BA /* ReadDatabase.swift */; };
 		DF87B949AE99523F9655AB94 /* Notes.js in Resources */ = {isa = PBXBuildFile; fileRef = DE0BF90C28CAD967D7C92C7A /* Notes.js */; };
@@ -31,6 +32,7 @@
 		B224A3CD60EA700CA25E776B /* Notes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notes.swift; sourceTree = "<group>"; };
 		BA0B455CB3D9644C512026BA /* ReadDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadDatabase.swift; sourceTree = "<group>"; };
 		C97ED82FFC5B8BB7D27EE544 /* NotesBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesBackup.swift; sourceTree = "<group>"; };
+		D369C134964F7B6519A22060 /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
 		DE0BF90C28CAD967D7C92C7A /* Notes.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Notes.js; sourceTree = "<group>"; };
 		E08D42AC33147C17ACB46D4E /* ContactBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactBook.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -50,6 +52,7 @@
 				8E607531B33B6653AB456926 /* AgentUtilities.entitlements */,
 				6DD73DF225BFE2201542DA80 /* App.swift */,
 				98BE33DCD2E4E4DE883512F1 /* Assets.xcassets */,
+				D369C134964F7B6519A22060 /* Browser.swift */,
 				76AB0C567E56A2DD30EE6C0F /* Connection.swift */,
 				E08D42AC33147C17ACB46D4E /* ContactBook.swift */,
 				604AE8841B4D3E3927DD75AA /* Info.plist */,
@@ -144,6 +147,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FBD52CF14759D3941A483C39 /* App.swift in Sources */,
+				D5EB552364CC98BC654D93FB /* Browser.swift in Sources */,
 				392E0527A8C745F434D79B3E /* Connection.swift in Sources */,
 				1D5A98DB36AD96550642049C /* ContactBook.swift in Sources */,
 				C5544137874E48FBE9062C80 /* LocalSetup.swift in Sources */,
