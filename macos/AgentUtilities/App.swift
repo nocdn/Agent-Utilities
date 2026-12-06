@@ -260,7 +260,7 @@ struct Preferences: View {
       Section {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
-    }.formStyle(.grouped).frame(width: 355, height: 392)
+    }.formStyle(.grouped).frame(width: 355, height: 409)
       .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
       // Don't start with the server URL selected.
       .background(NoInitialFocus())
