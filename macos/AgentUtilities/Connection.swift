@@ -1,6 +1,7 @@
 import AppKit
 import CoreServices
 import Foundation
+import Network
 import ServiceManagement
 import SystemConfiguration
 
@@ -15,13 +16,32 @@ final class Connection: ObservableObject {
   private var responses: [String: (Date, Object)] = [:]
   private let defaults = UserDefaults.standard
   private let deviceID: String
+  private let network = NWPathMonitor()
+  private var wakeObserver: NSObjectProtocol?
+  /// True from the server's welcome until the connection fails.
+  private var online = false
+  /// Set when the network comes back, to cut the current reconnect wait short.
+  private var retryNow = false
+  private var lastNetworkUp: Bool?
 
   init() {
     deviceID = UserDefaults.standard.string(forKey: "deviceID") ?? UUID().uuidString
     defaults.set(deviceID, forKey: "deviceID")
+    // A drop that happens while the Mac sleeps or switches networks leaves a socket the server has
+    // already closed; check it straight away instead of waiting for the next heartbeat.
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in Task { @MainActor in self?.recheck() } }
+    network.pathUpdateHandler = { [weak self] path in
+      let up = path.status == .satisfied
+      Task { @MainActor in self?.networkChanged(up: up) }
+    }
+    network.start(queue: DispatchQueue(label: "org.bartoszbak.agent-utilities.network"))
   }
 
   func reconnect() {
+    online = false
+    retryNow = false
     configuration = UUID()
     responses.removeAll()
     active.removeAll()
@@ -57,6 +77,8 @@ final class Connection: ObservableObject {
         ws.resume()
         do {
           try await send(await hello(), ws)
+          let beat = Task { await heartbeat(ws) }
+          defer { beat.cancel() }
           while !Task.isCancelled {
             let msg = try await ws.receive()
             guard socket === ws else { return }
@@ -71,6 +93,7 @@ final class Connection: ObservableObject {
             }
             if json["type"] as? String == "welcome" {
               status = "Connected"
+              online = true
               delay = 1
               for item in json["pending"] as? [Object] ?? [] { accept(item, ws) }
             } else {
@@ -79,12 +102,68 @@ final class Connection: ObservableObject {
           }
         } catch {
           guard !Task.isCancelled, socket === ws else { return }
+          online = false
           status = "Reconnecting · " + error.localizedDescription
           ws.cancel(with: .goingAway, reason: nil)
-          try? await Task.sleep(for: .seconds(delay))
-          delay = min(30, delay * 2)
+          // Waits a second at a time so a returning network can retry at once.
+          for _ in 0..<delay where !retryNow && !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+          }
+          delay = retryNow ? 1 : min(30, delay * 2)
+          retryNow = false
         }
       }
+    }
+  }
+
+  /// The server can close the connection without the Mac hearing about it (a network blip drops the
+  /// close), and the Mac only notices when it next sends. Ping regularly so a dead socket is replaced.
+  private func heartbeat(_ ws: URLSessionWebSocketTask) async {
+    while !Task.isCancelled, socket === ws {
+      try? await Task.sleep(for: .seconds(25))
+      guard !Task.isCancelled, socket === ws else { return }
+      if await !Self.ping(ws) {
+        drop(ws)
+        return
+      }
+    }
+  }
+
+  /// Wi-Fi coming back (or any other network change) checks the connection or retries at once.
+  private func networkChanged(up: Bool) {
+    defer { lastNetworkUp = up }
+    guard up, lastNetworkUp != nil else { return }
+    recheck()
+  }
+
+  /// After wake or a network change: test a live connection, or stop waiting and retry a dead one.
+  private func recheck() {
+    if online { checkAlive() } else { retryNow = true }
+  }
+
+  /// Pings now (after wake or a network change) and reconnects if the server doesn't answer.
+  func checkAlive() {
+    guard let ws = socket else { return }
+    Task {
+      if await !Self.ping(ws) { drop(ws) }
+    }
+  }
+
+  private func drop(_ ws: URLSessionWebSocketTask) {
+    guard socket === ws else { return }
+    online = false
+    status = "Reconnecting · the server stopped answering"
+    // Fails the pending receive, which sends the session loop round to reconnect.
+    ws.cancel(with: .goingAway, reason: nil)
+  }
+
+  private nonisolated static func ping(_ ws: URLSessionWebSocketTask, timeout: TimeInterval = 10)
+    async -> Bool
+  {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      let answer = OneAnswer(continuation)
+      ws.sendPing { error in answer.give(error == nil) }
+      DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { answer.give(false) }
     }
   }
 
@@ -285,6 +364,21 @@ enum MacFeatures {
     case errAEEventWouldRequireUserConsent: return "not determined"
     case procNotFound: return "unknown (Notes isn't running)"
     default: return "unknown (\(status))"
+    }
+  }
+}
+
+/// Resumes a continuation once: with the pong, or with the timeout, whichever comes first.
+private final class OneAnswer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Bool, Never>?
+
+  init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+
+  func give(_ value: Bool) {
+    lock.withLock {
+      continuation?.resume(returning: value)
+      continuation = nil
     }
   }
 }
