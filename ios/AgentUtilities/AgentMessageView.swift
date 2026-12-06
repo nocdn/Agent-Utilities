@@ -33,16 +33,24 @@ final class AgentMessageCenter: ObservableObject {
 struct AgentMessageView: View {
     let message: AgentMessage
     @Environment(\.dismiss) private var dismiss
+    /// A touch larger than body text (17 pt), and still following Dynamic Type.
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 18
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    // The title sits under the Done row so long titles can wrap instead of being cut off.
+                    Text(message.title)
+                        .font(.title2.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                     if message.subtitle.isEmpty == false {
                         Text(message.subtitle)
                             .font(.headline)
                     }
                     Text(message.body)
+                        .font(.system(size: bodySize))
                         .textSelection(.enabled)
                     if let url = message.url {
                         Link(url.absoluteString, destination: url)
@@ -54,7 +62,6 @@ struct AgentMessageView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()
             }
-            .navigationTitle(message.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
