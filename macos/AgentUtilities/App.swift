@@ -18,14 +18,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var item: NSStatusItem!
   private var window: NSWindow?
   private let state = MacSettings()
+  /// Keeps App Nap from throttling the connection while no window is open (idle sleep is still allowed).
+  private var activity: NSObjectProtocol?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    activity = ProcessInfo.processInfo.beginActivity(
+      options: [.userInitiatedAllowingIdleSystemSleep],
+      reason: "Answering agent requests from the server")
     let d = UserDefaults.standard
-    d.register(defaults: ["notesEnabled": true, "messagesEnabled": true, "writesEnabled": true])
+    d.register(defaults: [
+      "notesEnabled": true, "messagesEnabled": true, "writesEnabled": true,
+      "keepNotesSyncing": true,
+    ])
     do { try LocalSetup.importConnection() } catch { state.issue = error.localizedDescription }
     state.connection.reconnect()
     // Contacts access arrived after the first setup: ask once on launch instead of repeating setup.
     if d.bool(forKey: "setup") { Task { await ContactBook.requestAccess() } }
+    NotesKeeper.shared.start()
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     // The status item keeps the standard square width; only the glyph inside is drawn smaller.
     if let icon = NSImage(named: "MenuIcon")?.copy() as? NSImage {
@@ -97,6 +106,16 @@ final class MacSettings: ObservableObject {
       }
     } catch { issue = error.localizedDescription }
     login = SMAppService.mainApp.status == .enabled
+    connection.sendStatus()
+  }
+
+  /// Opens a Privacy & Security list. Some macOS versions stop at the Privacy & Security page while
+  /// System Settings is still opening, so the link is sent again once it's up.
+  private func open(_ pane: String) {
+    let url = URL(
+      string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(pane)")!
+    NSWorkspace.shared.open(url)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { NSWorkspace.shared.open(url) }
   }
 
   func grant() {
@@ -118,13 +137,25 @@ final class MacSettings: ObservableObject {
         // Optional: shows contact names instead of phone numbers in Messages results.
         await ContactBook.requestAccess()
         d.set(true, forKey: "setup")
+        NotesKeeper.shared.ensureRunning()
+        connection.sendStatus()
         setup = true
       } catch {
-        issue = error.localizedDescription
-        if issue.contains("Full Disk Access") {
-          NSWorkspace.shared.open(
-            URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
-          )
+        let code = (error as? AppFailure)?.code
+        let message = error.localizedDescription
+        if message.contains("Full Disk Access") {
+          // macOS never prompts for Full Disk Access, and the app may not be listed yet: open the list
+          // and show the app in Finder so it can be dragged in.
+          issue =
+            "In Full Disk Access, turn on Agent Utilities. If it isn't listed, drag it in from the Finder window (or click +). Then click Grant permissions again."
+          NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+          open("Privacy_AllFiles")
+        } else if code == "permission_needed" {
+          issue =
+            "Allow Agent Utilities to control Notes in Automation, then click Grant permissions again."
+          open("Privacy_Automation")
+        } else {
+          issue = message
         }
       }
     }
@@ -150,10 +181,17 @@ struct Overview: View {
           "Search conversations and attachments in Messages.",
           systemImage: "bubble.left.and.bubble.right")
       }.font(.callout).foregroundStyle(.secondary).labelStyle(BulletLabelStyle())
+      // Messages use the empty space above the button, so the button never moves.
       Spacer(minLength: 0)
-      if !state.issue.isEmpty {
-        Text(state.issue).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-      }
+        .overlay(alignment: .bottom) {
+          if !state.issue.isEmpty {
+            Text(state.issue)
+              .font(.caption).foregroundStyle(.secondary)
+              .multilineTextAlignment(.center).lineLimit(3)
+              .frame(maxWidth: .infinity)
+              .textSelection(.enabled)
+          }
+        }
       HStack {
         Spacer()
         // Plain tinted text, like the Settings button on iOS.
@@ -183,6 +221,7 @@ struct Preferences: View {
   @AppStorage("notesEnabled") var notes = true
   @AppStorage("writesEnabled") var writes = true
   @AppStorage("messagesEnabled") var messages = true
+  @AppStorage("keepNotesSyncing") var keepNotes = true
   @State var server = UserDefaults.standard.string(forKey: "server") ?? ""
   @State var token = Credential.load()
   @State var error = ""
@@ -191,6 +230,12 @@ struct Preferences: View {
       Section {
         Toggle("Read Notes", isOn: $notes)
         Toggle("Allow changes to Notes", isOn: $writes).disabled(!notes)
+        Toggle(isOn: $keepNotes) {
+          Text("Keep Notes syncing")
+          Text("Keeps Notes open in the background so iCloud changes arrive right away.")
+        }
+        .disabled(!notes)
+        .onChange(of: keepNotes) { _, on in if on { NotesKeeper.shared.ensureRunning() } }
         Toggle("Read Messages", isOn: $messages)
       }
       Section {
@@ -215,7 +260,8 @@ struct Preferences: View {
       Section {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
-    }.formStyle(.grouped).frame(width: 355, height: 340)
+    }.formStyle(.grouped).frame(width: 355, height: 392)
+      .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
       // Don't start with the server URL selected.
       .background(NoInitialFocus())
   }
@@ -245,5 +291,37 @@ struct NoInitialFocus: NSViewRepresentable {
         }
       }
     }
+  }
+}
+
+/// iCloud Notes only syncs on a Mac while the Notes app is running, so agents could read stale notes.
+/// Keeps Notes open, hidden, at launch, after wake and every 10 minutes (Settings → Keep Notes syncing).
+@MainActor
+final class NotesKeeper {
+  static let shared = NotesKeeper()
+  private var timer: Timer?
+
+  func start() {
+    ensureRunning()
+    timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
+      Task { @MainActor in NotesKeeper.shared.ensureRunning() }
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { _ in Task { @MainActor in NotesKeeper.shared.ensureRunning() } }
+  }
+
+  func ensureRunning() {
+    let d = UserDefaults.standard
+    guard d.bool(forKey: "setup"), d.bool(forKey: "notesEnabled"),
+      d.bool(forKey: "keepNotesSyncing"),
+      NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Notes").isEmpty,
+      let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Notes")
+    else { return }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = false
+    configuration.hides = true
+    configuration.addsToRecentItems = false
+    NSWorkspace.shared.openApplication(at: url, configuration: configuration)
   }
 }

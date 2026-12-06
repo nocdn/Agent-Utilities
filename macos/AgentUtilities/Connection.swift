@@ -1,5 +1,7 @@
 import AppKit
+import CoreServices
 import Foundation
+import ServiceManagement
 
 @MainActor
 final class Connection: ObservableObject {
@@ -53,16 +55,7 @@ final class Connection: ObservableObject {
         status = "Connecting…"
         ws.resume()
         do {
-          try await send(
-            [
-              "type": "hello",
-              "device": [
-                "id": deviceID, "name": Host.current().localizedName ?? "Mac", "platform": "macOS",
-                "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
-                "timeZone": TimeZone.current.identifier,
-              ],
-              "capabilities": Notes.commands + Messages.commands,
-            ], ws)
+          try await send(await hello(), ws)
           while !Task.isCancelled {
             let msg = try await ws.receive()
             guard socket === ws else { return }
@@ -92,6 +85,29 @@ final class Connection: ObservableObject {
         }
       }
     }
+  }
+
+  /// Who this Mac is, what it can run, and which permissions and switches are on (shown by list_devices).
+  private func hello(_ type: String = "hello") async -> Object {
+    let features = await Task.detached { MacFeatures.report() }.value
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    return [
+      "type": type,
+      "device": [
+        "id": deviceID, "name": Host.current().localizedName ?? "Mac", "platform": "macOS",
+        "model": MacFeatures.model, "appVersion": version ?? "1.0",
+        "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
+        "timeZone": TimeZone.current.identifier,
+      ],
+      "capabilities": Notes.commands + Messages.commands,
+      "permissions": ["features": features],
+    ]
+  }
+
+  /// Re-reports permissions and switches after they change.
+  func sendStatus() {
+    guard let ws = socket else { return }
+    Task { try? await send(await hello("status"), ws) }
   }
 
   private func send(_ obj: Object, _ ws: URLSessionWebSocketTask) async throws {
@@ -202,5 +218,59 @@ enum ServerAddress {
       let host = url.host, !host.isEmpty, host.contains(".") || host == "localhost"
     else { return nil }
     return text
+  }
+}
+
+enum MacFeatures {
+  static let model: String = {
+    var size = 0
+    sysctlbyname("hw.model", nil, &size, nil, 0)
+    var bytes = [CChar](repeating: 0, count: max(size, 1))
+    sysctlbyname("hw.model", &bytes, &size, nil, 0)
+    return String(cString: bytes)
+  }()
+
+  static func report() -> Object {
+    let d = UserDefaults.standard
+    let disk = fullDiskAccess()
+    return [
+      "setup_complete": d.bool(forKey: "setup"),
+      "open_at_login": SMAppService.mainApp.status == .enabled,
+      "full_disk_access": disk,
+      "notes": [
+        "enabled": d.bool(forKey: "notesEnabled"), "editing": d.bool(forKey: "writesEnabled"),
+        "keep_syncing": d.bool(forKey: "keepNotesSyncing"), "authorization": notesAutomation(),
+      ],
+      "messages": [
+        "enabled": d.bool(forKey: "messagesEnabled"),
+        "authorization": disk ? "authorized" : "needs Full Disk Access",
+      ],
+      "contacts": ["authorization": ContactBook.isAuthorized ? "authorized" : "not authorized"],
+    ]
+  }
+
+  /// Full Disk Access is only visible by trying: TCC refuses the open itself.
+  static func fullDiskAccess() -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: Messages.url) else { return false }
+    try? handle.close()
+    return true
+  }
+
+  /// Apple Events permission for Notes, without prompting.
+  static func notesAutomation() -> String {
+    var target = AEAddressDesc()
+    let bundle = Array("com.apple.Notes".utf8)
+    guard AECreateDesc(typeApplicationBundleID, bundle, bundle.count, &target) == noErr else {
+      return "unknown"
+    }
+    defer { AEDisposeDesc(&target) }
+    let status = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false)
+    switch Int(status) {
+    case Int(noErr): return "authorized"
+    case errAEEventNotPermitted: return "denied"
+    case errAEEventWouldRequireUserConsent: return "not determined"
+    case procNotFound: return "unknown (Notes isn't running)"
+    default: return "unknown (\(status))"
+    }
   }
 }
