@@ -40,10 +40,21 @@ export class FileShelf {
     const mimeType = /^[\w.+-]+\/[\w.+-]+$/.test(rawType ?? "") ? rawType! : "application/octet-stream";
     const id = randomBytes(16).toString("base64url");
     const path = join(this.dir, id);
-    const size = await Bun.write(path, new Response(body));
-    if (size === 0 || size > limit) {
+    // Streamed to disk, stopping as soon as it passes the limit.
+    const writer = Bun.file(path).writer();
+    let size = 0;
+    try {
+      for await (const chunk of body) {
+        size += chunk.byteLength;
+        if (size > limit) throw new Error(`The file is larger than ${limit} bytes.`);
+        writer.write(chunk);
+      }
+      await writer.end();
+      if (size === 0) throw new Error("The upload is empty.");
+    } catch (error) {
+      await Promise.resolve(writer.end()).catch(() => {});
       rmSync(path, { force: true });
-      throw new Error(size === 0 ? "The upload is empty." : `The file is larger than ${limit} bytes.`);
+      throw error;
     }
     const now = Date.now();
     const record: FileRecord = { id, name, mimeType, size, createdAt: now, expiresAt: now + this.ttlMs };
