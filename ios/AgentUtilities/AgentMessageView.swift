@@ -53,7 +53,7 @@ struct AgentMessageView: View {
                 if let url = message.url {
                     Link(url.absoluteString, destination: url)
                 }
-                Text(message.date, format: .dateTime.weekday().day().month().hour().minute())
+                Text("Notification at \(message.date.formatted(.dateTime.weekday().day().month().hour().minute()))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
