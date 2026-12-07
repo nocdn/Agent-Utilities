@@ -1,3 +1,7 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { PhoneProxy } from "./media/phoneProxy";
+import { MediaJobs } from "./media/jobs";
 import { timingSafeEqual } from "node:crypto";
 import { Apns } from "./apns";
 import { loadConfig } from "./config";
@@ -32,7 +36,11 @@ triggers.attach({
   watchChanged: (id, added) => void hub.sendWatch(id, added),
 });
 triggers.start();
-const handleMcp = createMcpHandler(hub, config);
+const media = process.env.MEDIA_DIR ? new MediaJobs(process.env.MEDIA_DIR) : undefined;
+const phoneSocket = media && join(media.dir, "phone-proxy.sock");
+if (phoneSocket) rmSync(phoneSocket, { force: true });
+const phoneProxy = phoneSocket ? new PhoneProxy(phoneSocket) : undefined;
+const handleMcp = createMcpHandler(hub, config, media);
 const shelf = new FileShelf(config.dataDir);
 setInterval(() => shelf.sweep(), 3600_000);
 /** Largest file a device can hand over as a download link (a long browser recording). */
@@ -63,7 +71,7 @@ const unauthorized = () =>
     { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="agent-utilities"' } },
   );
 
-const server = Bun.serve<DeviceSocketData>({
+const server = Bun.serve<DeviceSocketData & { proxyDevice?: string }>({
   port: config.port,
   hostname: config.host,
   // Tool calls can wait up to two minutes for the phone.
@@ -92,19 +100,31 @@ const server = Bun.serve<DeviceSocketData>({
       return file ?? Response.json({ error: "not_found", message: "This link expired or never existed." }, { status: 404 });
     }
 
+    if (media && url.pathname.startsWith("/media/") && (req.method === "GET" || req.method === "HEAD")) {
+      server.timeout(req, 0);
+      return media.serve(url.pathname.split("/")[2] ?? "", req) ?? new Response("Download not found or expired.", { status: 404 });
+    }
+
     // Browser tools can wait for the user (a handoff) for up to 15 minutes; the tools' own deadlines bound them.
     if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) server.timeout(req, 0);
 
     // For MCP clients that only accept a bare URL (no headers or query string): /mcp/<token>.
     if (url.pathname.startsWith("/mcp/")) {
-      return tokenMatches(decodeURIComponent(url.pathname.slice(5))) ? handleMcp(req) : unauthorized();
+      return tokenMatches(decodeURIComponent(url.pathname.slice(5))) ? handleMcp(req, publicOrigin(req, url)) : unauthorized();
     }
 
     if (!isAuthorized(req, url)) return unauthorized();
 
     switch (url.pathname) {
       case "/mcp":
-        return handleMcp(req);
+        return handleMcp(req, publicOrigin(req, url));
+
+      case "/device/media-proxy": {
+        const id = url.searchParams.get("device");
+        if (!phoneProxy || !id || hub.device(id)?.platform !== "iOS") return new Response("iPhone proxy unavailable", { status: 403 });
+        if (server.upgrade(req, { data: { proxyDevice: id } })) return undefined;
+        return new Response("Expected a WebSocket upgrade", { status: 426 });
+      }
 
       case "/device/ws": {
         if (server.upgrade(req, { data: {} })) return undefined;
@@ -161,7 +181,11 @@ const server = Bun.serve<DeviceSocketData>({
     maxPayloadLength: 64 * 1024 * 1024,
     idleTimeout: 90,
     sendPings: true,
+    open(ws) {
+      if (ws.data.proxyDevice) phoneProxy?.connect(ws);
+    },
     message(ws, raw) {
+      if (ws.data.proxyDevice) { phoneProxy?.message(ws, raw); return; }
       let message: unknown;
       try {
         message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw));
@@ -173,6 +197,7 @@ const server = Bun.serve<DeviceSocketData>({
       if (result && (result.type === "welcome" || result.ok === false)) ws.send(JSON.stringify(result));
     },
     close(ws) {
+      if (ws.data.proxyDevice) { phoneProxy?.disconnect(ws); return; }
       hub.detachSocket(ws);
     },
   },

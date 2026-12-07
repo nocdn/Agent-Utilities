@@ -1,0 +1,23 @@
+services:
+  agent-utilities:
+    environment:
+      MEDIA_DIR: /media
+    volumes:
+      - agent-utilities-media:/media
+
+  media-worker:
+    build:
+      context: ./backend
+      dockerfile: Media.Dockerfile
+    image: agent-utilities-media
+    restart: unless-stopped
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    volumes:
+      - agent-utilities-media:/media
+      - ${MEDIA_PROXY_DIR:-/var/lib/agent-utilities/media-proxy}:/air-proxy:ro
+
+volumes:
+  agent-utilities-media:

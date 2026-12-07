@@ -20,7 +20,8 @@ const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
   "notifications, steps, motion, device status) and their MacBook at home (Apple " +
-  "Notes, Messages, and a real Chrome browser through the browser_* tools). Place triggers: to act when the " +
+  "Notes, Messages, and a real Chrome browser through the browser_* tools). Download videos or audio with download_media, " +
+  "then call get_media_download with its job_id until it returns a direct file URL. Place triggers: to act when the " +
   "user arrives at or leaves a place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
   "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. For somewhere that isn't a " +
   "saved place (\"when I get to Chelmsford station\"), look it up with find_location first, and if more than one result " +

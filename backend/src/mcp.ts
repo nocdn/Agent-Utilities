@@ -1,3 +1,5 @@
+import { mediaTools } from "./media/tools";
+import type { MediaJobs } from "./media/jobs";
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
@@ -61,7 +63,7 @@ interface Tool {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
-  run: (args: any) => Promise<ToolResult>;
+  run: (args: any, origin: string) => Promise<ToolResult>;
 }
 
 interface ToolResult {
@@ -451,7 +453,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
   ];
 }
 
-export function createMcpHandler(hub: DeviceHub, config: Config) {
+export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJobs) {
   const deviceProperty = {
     type: "string",
     description: "Device name or id. Defaults to a device that supports this tool, preferring a connected device.",
@@ -707,6 +709,16 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     },
     ...commandTools(hub, config, deviceProperty),
   ];
+
+  if (media) {
+    tools.push(...mediaTools(media).map(({ run, ...definition }): Tool => ({
+      ...definition,
+      async run(args, origin) {
+        const result = await run(args, origin);
+        return jsonResult(result, result.status === "error" || result.status === "failed");
+      },
+    })));
+  }
 
   function notConfigured(): ToolResult {
     return jsonResult(
@@ -1151,6 +1163,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
   /** The server instructions, plus each declared toolset's own notes with its tool names prefixed. */
   function instructions(): string {
     const sections = [INSTRUCTIONS];
+    if (media) sections.push("For media, call download_media with a source URL and desired tracks and format. If it is still running, use get_media_download with the job_id. Give the user the final download_url or use it in their requested workflow.");
     const seen = new Set<string>();
     for (const { device, toolset } of hub.toolsets()) {
       if (seen.has(toolset.prefix) || toolset.tools.length === 0) continue;
@@ -1168,7 +1181,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     return [...tools, ...deviceTools()];
   }
 
-  async function dispatch(message: JsonRpcRequest): Promise<unknown | null> {
+  async function dispatch(message: JsonRpcRequest, origin: string): Promise<unknown | null> {
     const isNotification = message.id === undefined || message.id === null;
     const reply = (result: unknown) => ({ jsonrpc: "2.0", id: message.id, result });
     const fail = (code: number, text: string) => ({ jsonrpc: "2.0", id: message.id ?? null, error: { code, message: text } });
@@ -1214,9 +1227,9 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
         try {
           const args = message.params?.arguments ?? {};
           // Browser calls can carry typed passwords and whole files: log which arguments came, not their values.
-          const shown = tool.name.startsWith("browser_") ? Object.keys(args).join(",") : JSON.stringify(args);
+          const shown = (tool.name.startsWith("browser_") || tool.name === "download_media") ? Object.keys(args).join(",") : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);
-          return reply(await tool.run(message.params?.arguments ?? {}));
+          return reply(await tool.run(args, origin));
         } catch (error) {
           return reply({ content: [{ type: "text", text: `Tool failed: ${String(error)}` }], isError: true });
         }
@@ -1230,7 +1243,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     }
   }
 
-  return async function handleMcp(req: Request): Promise<Response> {
+  return async function handleMcp(req: Request, origin = new URL(req.url).origin): Promise<Response> {
     if (req.method === "GET" || req.method === "DELETE") {
       // Stateless server: no standalone SSE stream and no sessions to terminate.
       return new Response("Method Not Allowed", { status: 405, headers: { Allow: "POST" } });
@@ -1245,11 +1258,11 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     }
 
     if (Array.isArray(body)) {
-      const responses = (await Promise.all(body.map((m) => dispatch(m)))).filter((r) => r !== null);
+      const responses = (await Promise.all(body.map((m) => dispatch(m, origin)))).filter((r) => r !== null);
       return responses.length ? Response.json(responses) : new Response(null, { status: 202 });
     }
 
-    const response = await dispatch(body as JsonRpcRequest);
+    const response = await dispatch(body as JsonRpcRequest, origin);
     return response === null ? new Response(null, { status: 202 }) : Response.json(response);
   };
 }

@@ -8,7 +8,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY --chown=bun:bun src ./src
-RUN mkdir -p /data && chown bun:bun /data
+RUN mkdir -p /data /media && chown bun:bun /data /media
 
 USER bun
 VOLUME ["/data"]
