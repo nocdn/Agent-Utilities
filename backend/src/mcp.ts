@@ -1,6 +1,8 @@
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
+import { formatInZone, isValidTimeZone } from "./geo";
+import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
   deviceToolTimeoutMs,
@@ -21,6 +23,7 @@ const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version
 const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (iPhone and Mac) through the Agent Utilities app.
 Use get_current_location when you need to know where the user is right now — it asks the phone for a fresh GPS fix, which usually takes a few seconds.
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
+Use get_location_history for where the user has been: places they stayed (with arrival and departure times) and journeys between them, for a ready-made range (last_hour, today, yesterday, last_7_days…), a number of hours or days back, or start/end. It reads the server's record and never wakes the phone.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
@@ -97,6 +100,18 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
     location_authorization: device.permissions.authorization,
     location_accuracy: device.permissions.accuracy,
     background_updates_enabled: device.permissions.backgroundEnabled,
+    location_history:
+      device.permissions.historyEnabled === undefined && !device.history
+        ? undefined
+        : strip({
+            enabled: device.permissions.historyEnabled,
+            significant_changes: device.history?.significantChanges,
+            visits_monitoring: device.history?.visitsMonitoring,
+            pending_on_phone: device.history?.pending,
+            last_event: device.history?.lastEventAt,
+            last_upload: device.history?.lastUploadAt,
+            last_error: device.history?.lastError,
+          }),
     notifications_allowed: device.permissions.notificationsAuthorized,
     // Per feature: whether the owner turned it on in the app, and the iOS permission state.
     features: device.permissions.features,
@@ -463,6 +478,35 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       },
     },
     {
+      name: "get_location_history",
+      title: "Get location history",
+      description:
+        "Where the user has been. Returns a timeline of places they stayed (name and address when known, arrival and departure, duration) and the journeys between them (distance, duration, likely mode of travel), the places they spent the most time at, and where they were last seen. Reads the server's record, so it's instant and never wakes the phone. Pick a ready-made range (last_hour, today, yesterday, last_7_days…), hours or days back from now, or start/end. The iPhone records a point about every 500 m of movement and when the user arrives at or leaves a place, so expect few points while they stay put.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          range: {
+            type: "string",
+            enum: [...RANGE_PRESETS],
+            description: "Ready-made range; days follow the phone's time zone. Default last_24_hours. Ignored when start, hours or days is given.",
+          },
+          hours: { type: "number", exclusiveMinimum: 0, description: "Look back this many hours from now, e.g. 2 or 0.5." },
+          days: { type: "number", exclusiveMinimum: 0, description: "Look back this many days from now." },
+          start: {
+            type: "string",
+            description: "Start of a custom range: ISO 8601 such as 2026-12-07T09:00 (without an offset it's the phone's local time) or a date such as 2026-12-07 (local midnight).",
+          },
+          end: { type: "string", description: "End of a custom range, same formats; a bare date includes that whole day. Default now." },
+          include_points: { type: "boolean", description: "Also return the raw location points, thinned to max_points. Default false." },
+          max_points: { type: "integer", minimum: 2, maximum: 2000, description: "Most points to return with include_points. Default 300." },
+          device: deviceProperty,
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: async (args) => locationHistory(args ?? {}),
+    },
+    {
       name: "list_devices",
       title: "List devices",
       description:
@@ -519,6 +563,108 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     },
     ...commandTools(hub, config, deviceProperty),
   ];
+
+  function locationHistory(args: Record<string, any>): ToolResult {
+    const device = hub.find(args.device, "get_location_history");
+    if (!device) return noDevice(hub, args.device, "get_location_history");
+    const store = hub.history;
+    if (!store) return jsonResult({ status: "error", code: "unavailable", message: "This server isn't keeping location history." }, true);
+    const started = performance.now();
+    const timeZone = isValidTimeZone(device.timeZone) ? device.timeZone : "UTC";
+    const now = Date.now();
+    const range = resolveRange(args, now, timeZone);
+    if ("error" in range) return jsonResult({ status: "error", code: "invalid", message: range.error }, true);
+
+    const recording = hub.recordsHistory(device.id);
+    const stats = store.stats(device.id);
+    if (!recording && stats.points === 0 && stats.visits === 0) {
+      const why =
+        device.permissions.historyEnabled === undefined
+          ? `${device.name}'s Agent Utilities app is too old to record location history; ask the user to update it.`
+          : `Location history is off on ${device.name}. Ask the user to open Agent Utilities → Settings and turn on "Update location in the background" and "Location history".`;
+      return jsonResult({ status: "error", code: "history_off", device: device.name, message: why }, true);
+    }
+
+    const points = store.points(device.id, range.from, range.to);
+    const visits = store.visits(device.id, range.from, range.to);
+    const before = store.pointBefore(device.id, range.from);
+    const latestStart = Math.max(range.from, ...visits.map((v) => v.arrival ?? v.departure ?? 0));
+    const nextVisit = visits.some((v) => v.departure === null) ? store.visitAfter(device.id, latestStart) : undefined;
+    const timeline = buildTimeline({ points, visits, before, nextVisit, from: range.from, to: range.to, now });
+    const end = Math.min(range.to, now);
+    const MAX_ENTRIES = 300;
+    const entries = describeTimeline(timeline.slice(-MAX_ENTRIES), timeZone, end);
+    const distance = timeline.filter((e): e is Move => e.kind === "move").reduce((sum, e) => sum + e.distance, 0);
+    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
+    const last = hub.lastLocation(device.id);
+    const maxPoints = Math.min(Math.max(Math.round(Number(args.max_points ?? 300)) || 300, 2), 2000);
+
+    const notes: string[] = [
+      "Recorded from the iPhone's low-power location updates: a point about every 500 m of movement (at most every few minutes) and on arriving at or leaving a place. Few points while the user stays put is normal; journey distances join the points with straight lines, so real routes are longer.",
+    ];
+    if (!recording) notes.push(`Recording is off on ${device.name} right now; this is what was recorded before it was turned off.`);
+    if (stats.firstAt !== undefined && range.from < stats.firstAt) notes.push(`The history starts at ${time(stats.firstAt)}; nothing was recorded before that.`);
+    if (timeline.length > MAX_ENTRIES) notes.push(`Only the latest ${MAX_ENTRIES} of ${timeline.length} timeline entries are shown; ask for a shorter range for the rest.`);
+    if ((device.history?.pending ?? 0) > 0) notes.push(`${device.history!.pending} point(s) are still waiting on the phone to be uploaded (it was offline); they arrive the next time it wakes.`);
+
+    const result = strip({
+      status: "ok",
+      device: device.name,
+      time_zone: timeZone,
+      range: { label: range.label, start: time(range.from), end: time(end) },
+      timeline: entries,
+      summary: {
+        stays: timeline.filter((e) => e.kind === "stay").length,
+        moves: timeline.filter((e) => e.kind === "move").length,
+        distance_km: Math.round(distance / 10) / 100,
+        points: points.length,
+        visits: visits.length,
+      },
+      top_places: topPlaces(timeline, end).map((p) =>
+        strip({ place: p.label, address: p.address !== p.label ? p.address : undefined, minutes: Math.round(p.minutes), stays: p.stays }),
+      ),
+      last_known_location: last
+        ? strip({
+            time: time(Date.parse(last.timestamp)),
+            age_minutes: Math.round((now - Date.parse(last.timestamp)) / 60_000),
+            latitude: Math.round(last.latitude * 1e5) / 1e5,
+            longitude: Math.round(last.longitude * 1e5) / 1e5,
+            accuracy_meters: last.horizontalAccuracy === undefined ? undefined : Math.round(last.horizontalAccuracy),
+            address: last.address?.full ?? last.address?.short,
+          })
+        : undefined,
+      points: args.include_points
+        ? downsample(points, maxPoints).map((p) =>
+            strip({
+              time: time(p.t),
+              latitude: Math.round(p.lat * 1e5) / 1e5,
+              longitude: Math.round(p.lon * 1e5) / 1e5,
+              accuracy_meters: p.accuracy === undefined ? undefined : Math.round(p.accuracy),
+              speed_kmh: p.speed === undefined ? undefined : Math.round(p.speed * 36) / 10,
+              source: p.source,
+              place: p.place,
+            }),
+          )
+        : undefined,
+      points_note: args.include_points && points.length > maxPoints ? `Thinned from ${points.length} to ${maxPoints} points.` : undefined,
+      recording: strip({
+        enabled: recording,
+        significant_changes: device.history?.significantChanges ?? device.permissions.backgroundEnabled,
+        visits_monitoring: device.history?.visitsMonitoring,
+        history_starts: time(stats.firstAt),
+        last_point: time(stats.lastAt),
+        last_received: time(stats.lastReceivedAt),
+        last_phone_error: device.history?.lastError,
+      }),
+      notes,
+    });
+    console.log(
+      new Date().toISOString(),
+      "[history]",
+      `get_location_history ${device.name} ${range.label}: ${points.length} point(s), ${visits.length} visit(s) → ${timeline.length} entr${timeline.length === 1 ? "y" : "ies"} in ${Math.round(performance.now() - started)} ms`,
+    );
+    return jsonResult(result);
+  }
 
   /** Tools devices declare themselves (the Mac's browser tools), named with their toolset's prefix. */
   function deviceTools(): Tool[] {

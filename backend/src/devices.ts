@@ -3,6 +3,10 @@ import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
 import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
+import { distanceMeters } from "./geo";
+import type { LocationHistory } from "./history";
+
+export { distanceMeters };
 
 export interface DevicePermissions {
   /** notDetermined | restricted | denied | whenInUse | always */
@@ -11,6 +15,8 @@ export interface DevicePermissions {
   accuracy?: string;
   sharingEnabled?: boolean;
   backgroundEnabled?: boolean;
+  /** The owner keeps a location history (Settings → Location history). Older builds don't send it. */
+  historyEnabled?: boolean;
   notificationsAuthorized?: boolean;
   /** Per-feature switches and permission states reported by the app, e.g. { reminders: "fullAccess" }. */
   features?: Record<string, { enabled?: boolean; authorization?: string }>;
@@ -31,7 +37,21 @@ export interface DeviceRecord {
   capabilities?: string[];
   /** Tools the device declares itself (the Mac's browser tools), listed to agents with their prefix. */
   toolsets?: DeviceToolset[];
+  /** How the phone's history recording is doing (reported in hello), for list_devices and debugging. */
+  history?: DeviceHistoryStatus;
   lastSeenAt: string;
+}
+
+export interface DeviceHistoryStatus {
+  /** Visit monitoring is registered with iOS. */
+  visitsMonitoring?: boolean;
+  /** Significant-change monitoring is registered with iOS. */
+  significantChanges?: boolean;
+  /** Points and visits waiting on the phone to be uploaded. */
+  pending?: number;
+  lastEventAt?: string;
+  lastUploadAt?: string;
+  lastError?: string;
 }
 
 /** What iPhone builds from before capability reporting can do. */
@@ -39,7 +59,7 @@ const LEGACY_IPHONE_CAPABILITIES = new Set([
   "get_current_location", "get_last_known_location", "send_notification", "list_reminder_lists", "list_reminders",
   "get_reminder", "create_reminder", "create_reminders", "update_reminder", "complete_reminder", "delete_reminder",
   "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity",
-  "get_steps", "get_device_status",
+  "get_steps", "get_device_status", "get_location_history",
 ]);
 
 export interface LocationFix {
@@ -144,6 +164,7 @@ export class DeviceHub {
   constructor(
     dataDir: string,
     private apns: Apns | null,
+    readonly history: LocationHistory | null = null,
   ) {
     this.statePath = join(dataDir, "state.json");
     this.load();
@@ -244,6 +265,11 @@ export class DeviceHub {
         }
         return { ok: true };
       }
+      case "visit": {
+        const deviceId = this.deviceIdFor(message, socket);
+        if (!deviceId) return { ok: false, error: "Unknown device" };
+        return this.recordVisit(deviceId, message.visit);
+      }
       case "location_error": {
         if (message.requestId) {
           this.settle(message.requestId, {
@@ -304,6 +330,7 @@ export class DeviceHub {
       capabilities: Array.isArray(message.capabilities) ? message.capabilities.map(String) : existing?.capabilities,
       // A device that sends the field states its toolsets (an empty list removes them); older builds don't send it.
       toolsets: "toolsets" in message ? sanitizeToolsets(message.toolsets) : existing?.toolsets,
+      history: message.history && typeof message.history === "object" ? sanitizeHistoryStatus(message.history) : existing?.history,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }
@@ -345,7 +372,80 @@ export class DeviceHub {
     const device = this.devices.get(deviceId);
     if (device) device.lastSeenAt = nowIso();
     this.scheduleSave();
+    this.recordPoint(deviceId, fix, raw.address);
     return fix;
+  }
+
+  /** Whether fixes and visits from this device go into the location history. */
+  recordsHistory(deviceId: string): boolean {
+    return Boolean(this.history) && this.devices.get(deviceId)?.permissions.historyEnabled === true;
+  }
+
+  private recordPoint(deviceId: string, fix: LocationFix, address?: LocationFix["address"]) {
+    if (!this.history || !this.recordsHistory(deviceId)) return;
+    const taken = Date.parse(fix.timestamp);
+    if (!Number.isFinite(taken)) return;
+    const name = this.devices.get(deviceId)?.name ?? deviceId;
+    try {
+      const added = this.history.addPoint(deviceId, {
+        t: taken,
+        lat: fix.latitude,
+        lon: fix.longitude,
+        accuracy: fix.horizontalAccuracy,
+        altitude: fix.altitude,
+        speed: fix.speed,
+        course: fix.course,
+        source: fix.source ?? "update",
+        place: address?.short ?? address?.full,
+      });
+      const age = Math.round((Date.now() - taken) / 1000);
+      historyLog(`${name}: ${added ? "+point" : "duplicate point"} ${fix.source} ±${Math.round(fix.horizontalAccuracy ?? -1)}m, taken ${formatAge(age)} ago`);
+    } catch (error) {
+      historyLog(`${name}: could not store a point: ${String(error)}`);
+    }
+  }
+
+  private recordVisit(deviceId: string, raw: any): { ok: boolean; error?: string; result?: string } {
+    const name = this.devices.get(deviceId)?.name ?? deviceId;
+    if (!this.history) return { ok: true, result: "ignored" };
+    if (!this.recordsHistory(deviceId)) {
+      historyLog(`${name}: visit ignored (history is off for this device)`);
+      return { ok: true, result: "ignored" };
+    }
+    const latitude = Number(raw?.latitude);
+    const longitude = Number(raw?.longitude);
+    const time = (value: unknown) => {
+      if (typeof value !== "string" || !value) return null;
+      const ms = Date.parse(value);
+      return Number.isFinite(ms) ? ms : null;
+    };
+    const arrival = time(raw?.arrival);
+    const departure = time(raw?.departure);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      return { ok: false, error: "Invalid visit coordinate" };
+    }
+    if (arrival === null && departure === null) return { ok: false, error: "A visit needs an arrival or a departure" };
+    try {
+      const result = this.history.addVisit(deviceId, {
+        arrival,
+        departure,
+        lat: latitude,
+        lon: longitude,
+        accuracy: typeof raw.horizontalAccuracy === "number" && raw.horizontalAccuracy >= 0 ? raw.horizontalAccuracy : undefined,
+        name: raw.name,
+        address: raw.address?.short ?? raw.address?.full,
+        city: raw.address?.city,
+        country: raw.address?.country,
+      });
+      const clock = (ms: number | null) => (ms === null ? "?" : new Date(ms).toISOString().slice(11, 16) + "Z");
+      historyLog(
+        `${name}: visit ${result} (arrived ${clock(arrival)}, ${departure === null ? "still there" : `left ${clock(departure)}`}) ±${Math.round(raw.horizontalAccuracy ?? -1)}m${raw.name || raw.address ? ", named" : ""}`,
+      );
+      return { ok: true, result };
+    } catch (error) {
+      historyLog(`${name}: could not store a visit: ${String(error)}`);
+      return { ok: false, error: "Could not store the visit" };
+    }
   }
 
   // MARK: Sockets
@@ -674,10 +774,25 @@ function alertText(request: PendingRequest): { title: string; body: string } {
   return { title: "Agent request", body: `An agent wants to ${action}. Tap to continue.` };
 }
 
-export function distanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }): number {
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(b.latitude - a.latitude);
-  const dLon = toRad(b.longitude - a.longitude);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a.latitude)) * Math.cos(toRad(b.latitude)) * Math.sin(dLon / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
+function historyLog(...parts: unknown[]) {
+  console.log(new Date().toISOString(), "[history]", ...parts);
+}
+
+function formatAge(seconds: number): string {
+  if (seconds < 120) return `${seconds}s`;
+  if (seconds < 7200) return `${Math.round(seconds / 60)}m`;
+  return `${Math.round(seconds / 3600)}h`;
+}
+
+function sanitizeHistoryStatus(raw: any): DeviceHistoryStatus {
+  const bool = (value: unknown) => (typeof value === "boolean" ? value : undefined);
+  const string = (value: unknown) => (typeof value === "string" && value ? value.slice(0, 300) : undefined);
+  return {
+    visitsMonitoring: bool(raw.visitsMonitoring),
+    significantChanges: bool(raw.significantChanges),
+    pending: typeof raw.pending === "number" && raw.pending >= 0 ? Math.round(raw.pending) : undefined,
+    lastEventAt: string(raw.lastEventAt),
+    lastUploadAt: string(raw.lastUploadAt),
+    lastError: string(raw.lastError),
+  };
 }

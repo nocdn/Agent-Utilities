@@ -24,6 +24,8 @@ export interface Config {
   defaultTimeoutMs: number;
   /** Minimum time to wait after the owner is asked (via notification) to share their location. */
   userResponseMs: number;
+  /** Days of location history to keep; 0 keeps everything. */
+  historyRetentionDays: number;
 }
 
 function env(name: string): string | undefined {
@@ -74,5 +76,6 @@ export function loadConfig(): Config {
     apns: resolveApns(),
     defaultTimeoutMs: Math.min(Math.max(timeoutSeconds, 5), 120) * 1000,
     userResponseMs: Math.min(Math.max(Number(env("USER_RESPONSE_SECONDS") ?? 30), 10), 110) * 1000,
+    historyRetentionDays: Math.max(Math.round(Number(env("LOCATION_HISTORY_DAYS") ?? 365)) || 0, 0),
   };
 }

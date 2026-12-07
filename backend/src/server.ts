@@ -3,11 +3,15 @@ import { Apns } from "./apns";
 import { loadConfig } from "./config";
 import { DeviceHub, type DeviceSocketData } from "./devices";
 import { FileShelf } from "./files";
+import { LocationHistory } from "./history";
 import { createMcpHandler } from "./mcp";
 
 const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
-const hub = new DeviceHub(config.dataDir, apns);
+const history = LocationHistory.open(config.dataDir, config.historyRetentionDays);
+history.prune();
+setInterval(() => history.prune(), 6 * 3600_000);
+const hub = new DeviceHub(config.dataDir, apns, history);
 const handleMcp = createMcpHandler(hub, config);
 const shelf = new FileShelf(config.dataDir);
 setInterval(() => shelf.sweep(), 3600_000);
@@ -105,7 +109,20 @@ const server = Bun.serve<DeviceSocketData>({
         const body = await req.json().catch(() => null);
         const messages = Array.isArray(body) ? body : [body];
         const results = messages.map((message) => hub.handleMessage(message));
+        if (messages.length > 1) {
+          const failed = results.filter((r) => (r as { ok?: boolean } | undefined)?.ok === false).length;
+          console.log(new Date().toISOString(), "[devices]", `batch of ${messages.length} message(s)${failed ? `, ${failed} rejected` : ""}`);
+        }
         return Response.json(Array.isArray(body) ? results : results[0]);
+      }
+
+      // The owner pressed Delete Location History in the app.
+      case "/api/device/history/delete": {
+        if (req.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+        const body = (await req.json().catch(() => null)) as { deviceId?: unknown } | null;
+        const deviceId = typeof body?.deviceId === "string" ? body.deviceId : "";
+        if (!deviceId) return Response.json({ error: "deviceId is required" }, { status: 400 });
+        return Response.json({ ok: true, deleted: history.deleteDevice(deviceId) });
       }
 
       case "/api/device/pending": {
@@ -150,4 +167,5 @@ const tokenNote =
 console.log(`Agent Utilities listening on http://${server.hostname}:${server.port}`);
 console.log(`  MCP endpoint:   http://<host>:${server.port}/mcp`);
 console.log(`  Auth token:     ${config.authToken} (${tokenNote})`);
+console.log(`  History:        ${config.dataDir}/history.sqlite (${config.historyRetentionDays > 0 ? `${config.historyRetentionDays} days` : "kept forever"})`);
 console.log(`  Push wake-ups:  ${apns ? `APNs enabled (topic ${apns.topic})` : "disabled (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY or APNS_KEY_PATH)"}`);
