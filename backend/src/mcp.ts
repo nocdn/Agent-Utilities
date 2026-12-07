@@ -2,7 +2,17 @@ import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./de
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
 import { distanceMeters, formatInZone, isValidTimeZone } from "./geo";
-import { findPlace, type PlaceTrigger, type SavedPlace } from "./places";
+import {
+  DEFAULT_LOCATION_RADIUS,
+  findPlace,
+  isLocationId,
+  MAX_LOCATION_RADIUS,
+  MAX_WATCHED_LOCATIONS,
+  MIN_LOCATION_RADIUS,
+  type FoundLocation,
+  type PlaceTrigger,
+  type SavedPlace,
+} from "./places";
 import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
@@ -18,6 +28,8 @@ import {
  * every JSON-RPC message is POSTed to /mcp and answered with a single JSON response.
  */
 
+/** How long create_place_trigger waits for the phone to confirm it watches a found location. */
+const WATCH_CONFIRM_MS = 10_000;
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version: "1.0.0" };
 
@@ -25,7 +37,7 @@ const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (iP
 Use get_current_location when you need to know where the user is right now — it asks the phone for a fresh GPS fix, which usually takes a few seconds.
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
 Use get_location_history for where the user has been: places they stayed (with arrival and departure times) and journeys between them, for a ready-made range (last_hour, today, yesterday, last_7_days…), a number of hours or days back, or start/end. It reads the server's record and never wakes the phone.
-Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a saved place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
+Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For somewhere that isn't a saved place ("when I get to Chelmsford station"), look it up with find_location first and pass the chosen result's location id. Be certain it's the place the user means: if more than one result could fit, or the request is vague, ask the user to choose and wait for their answer; never guess. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
@@ -546,21 +558,47 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       run: async (args) => listPlaces(args ?? {}),
     },
     {
-      name: "create_place_trigger",
-      title: "Create place trigger",
+      name: "find_location",
+      title: "Find a location",
       description:
-        "Wakes you when the user arrives at or leaves one of their saved places, e.g. \"when I get home, remind me to take out the trash\". The server raises an event when it happens; after creating the trigger, subscribe to the event this returns, filtered to the trigger's id, and act on it when it arrives (the event carries the place, the time and your note). Fires once unless repeat is true. Leaving only counts after 2 minutes away, so GPS drift doesn't fire it.",
+        "Looks up a place in Apple Maps on the user's iPhone, e.g. \"Chelmsford train station\", searching around where the user is. Returns the matches, best first, with name, address, kind of place, distance from the user and a location id for create_place_trigger. " +
+        "Before using one, be certain it's the place the user means. If more than one result could be it, the request is vague (\"the station\", \"Tesco\"), or the best result's name or town doesn't clearly match what they said, ask the user to choose: list each option's name, address and distance, and wait for their answer. Never pick for them when unsure; if nothing fits, ask for more detail (a town, a postcode or the full name) and search again. " +
+        "The user's saved places (list_places) don't need this.",
       inputSchema: {
         type: "object",
         properties: {
-          place: { type: "string", description: "A saved place's name, e.g. 'Home' (see list_places)." },
+          query: { type: "string", description: "What to look for, as the user said it, plus any town they gave, e.g. 'Chelmsford train station' or 'Tesco Extra Chelmsford'." },
+          device: deviceProperty,
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      run: async (args) => findLocation(args ?? {}),
+    },
+    {
+      name: "create_place_trigger",
+      title: "Create place trigger",
+      description:
+        "Wakes you when the user arrives at or leaves a place: one of their saved places (\"when I get home, remind me to take out the trash\") or a location you found with find_location (\"when I get to Chelmsford station\"). The server raises an event when it happens; after creating the trigger, subscribe to the event this returns, filtered to the trigger's id, and act on it when it arrives (the event carries the place, the time and your note). Fires once unless repeat is true. Leaving only counts after 2 minutes away, so GPS drift doesn't fire it. For a found location, the phone starts watching it with a geofence; afterwards tell the user exactly which place you set (name and address).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          place: { type: "string", description: "A saved place's name, e.g. 'Home' (see list_places). Give this or location." },
+          location: { type: "string", description: "A location id from find_location (loc_…), for somewhere that isn't a saved place. Only one the user clearly meant or picked." },
+          radius_meters: {
+            type: "number",
+            minimum: MIN_LOCATION_RADIUS,
+            maximum: MAX_LOCATION_RADIUS,
+            description: `With location: how close counts as being there. Default ${DEFAULT_LOCATION_RADIUS} m, which suits a shop or a station; use 300–500 for a big site (a hospital, a university), 1000+ for an airport. iOS can't tell much under 100 m.`,
+          },
           on: { type: "string", enum: ["arrive", "leave"], description: "arrive: when the user gets there. leave: when they go." },
           note: { type: "string", description: "What you want to do when it fires, in your own words. It comes back in the event, e.g. 'Remind them to take out the trash'." },
           repeat: { type: "boolean", description: "Fire every time instead of once. Default false." },
           expires_in_days: { type: "number", exclusiveMinimum: 0, description: "Stop waiting after this many days. Default: no limit." },
           device: deviceProperty,
         },
-        required: ["place", "on"],
+        required: ["on"],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -692,10 +730,13 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
   function describeTrigger(trigger: PlaceTrigger, timeZone: string, device: DeviceRecord) {
     const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
     const place = (device.places ?? []).find((p) => p.id === trigger.placeId);
+    const location = isLocationId(trigger.placeId) ? hub.triggers!.location(device.id, trigger.placeId) : undefined;
     return strip({
       id: trigger.id,
       place: place?.name ?? trigger.placeName,
-      place_removed: place ? undefined : true,
+      place_removed: place || location ? undefined : true,
+      location: location ? describeLocation(location, device) : undefined,
+      watched_on_phone: location && trigger.status === "active" ? (device.watching ?? []).includes(location.id) : undefined,
       on: trigger.on,
       note: trigger.note,
       repeat: trigger.repeat,
@@ -708,6 +749,74 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
         ? strip({ state: trigger.lastDelivery.state, at: time(trigger.lastDelivery.at), test: trigger.lastDelivery.test || undefined, error: trigger.lastDelivery.error })
         : undefined,
       subscribe: trigger.status === "active" ? { event: config.events.eventName, filters: { trigger: trigger.id } } : undefined,
+    });
+  }
+
+  function describeLocation(location: FoundLocation, device: DeviceRecord) {
+    const here = hub.lastLocation(device.id);
+    return strip({
+      location_id: location.id,
+      name: location.name,
+      address: location.address,
+      kind: location.category,
+      distance_km: here ? Math.round(distanceMeters(here, location) / 100) / 10 : undefined,
+      radius_meters: location.radius,
+      latitude: Math.round(location.latitude * 1e5) / 1e5,
+      longitude: Math.round(location.longitude * 1e5) / 1e5,
+      map: `https://maps.apple.com/?ll=${location.latitude},${location.longitude}&q=${encodeURIComponent(location.name)}`,
+    });
+  }
+
+  async function findLocation(args: Record<string, any>): Promise<ToolResult> {
+    const found = placeDevice(args, "find_location");
+    if ("error" in found) return found.error;
+    const { device } = found;
+    const query = String(args.query ?? "").trim().slice(0, 200);
+    if (!query) return jsonResult({ status: "error", code: "invalid", message: "query is required, e.g. 'Chelmsford train station'." }, true);
+    // Search around where the user was last seen, if it's at all recent.
+    const here = hub.lastLocation(device.id);
+    const near = here && Date.now() - Date.parse(here.timestamp) < 14 * 86_400_000 ? here : undefined;
+    console.log(new Date().toISOString(), "[mcp]", "command search_locations");
+    const outcome = await hub.runCommand(
+      device,
+      "search_locations",
+      { query, ...(near ? { latitude: near.latitude, longitude: near.longitude } : {}) },
+      { timeoutMs: config.defaultTimeoutMs, userResponseMs: config.userResponseMs, readOnly: true },
+    );
+    if (outcome.status !== "ok") {
+      const message =
+        outcome.code === "unknown_command"
+          ? `${device.name}'s Agent Utilities app is too old to search for places; ask the user to update it.`
+          : outcome.message;
+      return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message }, true);
+    }
+    const raw = (outcome.result as { results?: unknown } | null)?.results;
+    const items = (Array.isArray(raw) ? raw : [])
+      .map((item: any) => ({
+        name: typeof item?.name === "string" ? item.name.trim().slice(0, 120) : "",
+        address: typeof item?.address === "string" && item.address.trim() ? item.address.trim().slice(0, 300) : undefined,
+        category: typeof item?.category === "string" && item.category.trim() ? item.category.trim().slice(0, 60) : undefined,
+        latitude: Number(item?.latitude),
+        longitude: Number(item?.longitude),
+      }))
+      .filter((item) => item.name && Number.isFinite(item.latitude) && Number.isFinite(item.longitude) && Math.abs(item.latitude) <= 90 && Math.abs(item.longitude) <= 180)
+      .slice(0, 10);
+    // In Apple Maps' order (best match first, searched around the user), not re-sorted by distance.
+    const locations = hub.triggers!.saveLocations(device.id, items);
+    const guidance =
+      locations.length === 0
+        ? "Nothing found. Ask the user for more detail (a town, a postcode or the full name) and search again."
+        : locations.length === 1
+          ? "One match. Use it only if its name and town clearly fit what the user said; otherwise check with them first."
+          : "Several matches. Unless exactly one clearly fits what the user said (name and town), ask them to choose: list each option's name, address and distance, and wait for their answer before creating the trigger.";
+    return jsonResult({
+      status: "ok",
+      device: device.name,
+      query,
+      searched_near: near ? "the user's last known location" : "anywhere (no recent location for the user)",
+      count: locations.length,
+      results: locations.map((location) => describeLocation(location, device)),
+      guidance,
     });
   }
 
@@ -748,15 +857,34 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     });
   }
 
-  function createPlaceTrigger(args: Record<string, any>): ToolResult {
+  async function createPlaceTrigger(args: Record<string, any>): Promise<ToolResult> {
     const found = placeDevice(args, "create_place_trigger");
     if ("error" in found) return found.error;
     const { device, timeZone } = found;
     if (!hub.triggers!.configured) return notConfigured();
     const on = args.on === "leave" ? "leave" : args.on === "arrive" ? "arrive" : null;
     if (!on) return jsonResult({ status: "error", code: "invalid", message: "on must be arrive or leave." }, true);
-    const place = findPlace(device.places ?? [], String(args.place ?? ""));
-    if (!place) return jsonResult({ status: "error", code: "not_found", device: device.name, message: unknownPlace(device, String(args.place ?? "")) }, true);
+    const placeQuery = typeof args.place === "string" ? args.place.trim() : "";
+    const locationId = typeof args.location === "string" ? args.location.trim() : "";
+    if (Boolean(placeQuery) === Boolean(locationId)) {
+      return jsonResult(
+        { status: "error", code: "invalid", message: "Give either place (a saved place's name, see list_places) or location (an id from find_location), not both." },
+        true,
+      );
+    }
+    if (locationId) return createLocationTrigger(device, timeZone, locationId, on, args);
+    const place = findPlace(device.places ?? [], placeQuery);
+    if (!place) {
+      return jsonResult(
+        {
+          status: "error",
+          code: "not_found",
+          device: device.name,
+          message: `${unknownPlace(device, placeQuery)} For somewhere that isn't a saved place, look it up with find_location and pass its location id.`,
+        },
+        true,
+      );
+    }
     const days = Number(args.expires_in_days);
     const expires = Number.isFinite(days) && days > 0 ? Date.now() + days * 86_400_000 : undefined;
     const trigger = hub.triggers!.createTrigger(device.id, place, { on, note: typeof args.note === "string" ? args.note : undefined, repeat: args.repeat === true, expires });
@@ -773,6 +901,70 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
         `Then you can call test_place_trigger with this id to check the event reaches you. ` +
         `When the user ${on === "arrive" ? "arrives at" : "leaves"} ${place.name}, the event's data has the place, the time and your note. ` +
         (trigger.repeat ? "It fires every time until cancelled." : "It fires once; afterwards you can end the subscription."),
+      notes: notes.length ? notes : undefined,
+    });
+  }
+
+  async function createLocationTrigger(
+    device: DeviceRecord,
+    timeZone: string,
+    locationId: string,
+    on: "arrive" | "leave",
+    args: Record<string, any>,
+  ): Promise<ToolResult> {
+    const store = hub.triggers!;
+    const location = store.location(device.id, locationId);
+    if (!location) {
+      return jsonResult(
+        { status: "error", code: "not_found", device: device.name, message: `No location "${locationId}". Look it up with find_location and use an id it returns.` },
+        true,
+      );
+    }
+    const watched = store.watchList(device.id);
+    if (!watched.some((w) => w.id === location.id) && watched.length >= MAX_WATCHED_LOCATIONS) {
+      return jsonResult(
+        {
+          status: "error",
+          code: "limit",
+          device: device.name,
+          message: `The phone already watches ${watched.length} found locations for triggers, the most it can (${watched.map((w) => w.name).join(", ")}). Cancel a trigger you no longer need (list_places shows them), or ask the user to save the place in the app instead.`,
+        },
+        true,
+      );
+    }
+    const requested = Number(args.radius_meters);
+    const radius = Number.isFinite(requested) && requested > 0 ? requested : DEFAULT_LOCATION_RADIUS;
+    const days = Number(args.expires_in_days);
+    const expires = Number.isFinite(days) && days > 0 ? Date.now() + days * 86_400_000 : undefined;
+    const trigger = store.createLocationTrigger(device.id, location, radius, {
+      on,
+      note: typeof args.note === "string" ? args.note : undefined,
+      repeat: args.repeat === true,
+      expires,
+    });
+    // The phone confirms in its next hello, normally within a few seconds.
+    const armed = await hub.waitForWatching(device.id, location.id, WATCH_CONFIRM_MS);
+    const notes: string[] = [];
+    if (armed) {
+      const status = store.placeStatus(device.id, location.id);
+      if (on === "arrive" && status.inside) notes.push(`The user is at ${location.name} right now, so this fires the next time they arrive.`);
+    } else {
+      notes.push(
+        `${device.name} hasn't confirmed it yet. It starts watching this location the next time the app checks in with the server, which happens as soon as the user moves a few hundred metres or opens the app, so nothing else is needed. list_places shows watched_on_phone once it has.`,
+      );
+    }
+    if (device.history?.placesMonitored === 0 && (device.places?.length ?? 0) > 0) {
+      notes.push(`Warning: ${device.name} isn't watching places right now (it needs "Update location in the background" and Always location access), so this can't fire until that's fixed.`);
+    }
+    return jsonResult({
+      status: "ok",
+      // Each hello replaces the device record, so read the one that has the phone's confirmation.
+      trigger: describeTrigger(store.trigger(device.id, trigger.id)!, timeZone, hub.device(device.id) ?? device),
+      armed_on_phone: armed,
+      next_steps:
+        `Subscribe to the ${config.events.eventName} event with the filter trigger = "${trigger.id}", so only this trigger wakes you. ` +
+        `Tell the user exactly which place you set (${location.name}${location.address ? `, ${location.address}` : ""}) so they can correct you if it's the wrong one. ` +
+        (trigger.repeat ? "It fires every time until cancelled." : "It fires once; afterwards the phone stops watching the location and you can end the subscription."),
       notes: notes.length ? notes : undefined,
     });
   }

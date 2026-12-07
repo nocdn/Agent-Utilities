@@ -42,6 +42,8 @@ export interface DeviceRecord {
   history?: DeviceHistoryStatus;
   /** Places the owner saved in the app (Home, Work…); the phone keeps a geofence on each. */
   places?: SavedPlace[];
+  /** Found locations (find_location) the phone has a geofence on, for place triggers (reported in hello). */
+  watching?: string[];
   lastSeenAt: string;
 }
 
@@ -70,7 +72,7 @@ const LEGACY_IPHONE_CAPABILITIES = new Set([
 ]);
 
 /** Tools served from the server's own records about a phone: any iPhone build can be asked. */
-export const PLACE_TOOLS = ["list_places", "create_place_trigger", "cancel_place_trigger", "test_place_trigger"];
+export const PLACE_TOOLS = ["list_places", "find_location", "create_place_trigger", "cancel_place_trigger", "test_place_trigger"];
 
 export interface LocationFix {
   latitude: number;
@@ -263,7 +265,7 @@ export class DeviceHub {
         const device = this.upsertDevice(message);
         if (!device) return { ok: false, error: "Missing device.id" };
         if (socket) this.attachSocket(device.id, socket);
-        return { ok: true, type: "welcome", deviceId: device.id, pending: this.pendingFor(device.id) };
+        return { ok: true, type: "welcome", deviceId: device.id, pending: this.pendingFor(device.id), ...this.watchFor(device.id) };
       }
       case "location": {
         const deviceId = this.deviceIdFor(message, socket);
@@ -355,6 +357,9 @@ export class DeviceHub {
       history: message.history && typeof message.history === "object" ? sanitizeHistoryStatus(message.history) : existing?.history,
       // A build that sends the field states its places (an empty list removes them).
       places: "places" in message ? sanitizePlaces(message.places) : existing?.places,
+      watching: Array.isArray(message.watching)
+        ? message.watching.filter((id: unknown): id is string => typeof id === "string").slice(0, 20)
+        : existing?.watching,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }
@@ -496,6 +501,46 @@ export class DeviceHub {
   }
 
   // MARK: Requests to the device
+
+  /** The found locations an iPhone should watch, as sent in welcome, `watch` and the pending list. */
+  watchFor(deviceId: string): { watch?: SavedPlace[] } {
+    if (!this.triggers || this.devices.get(deviceId)?.platform === "macOS") return {};
+    return { watch: this.triggers.watchList(deviceId) };
+  }
+
+  /**
+   * Tells the phone which found locations to watch: over its socket, or (for a new one) with a silent push that
+   * wakes the app to say hello and collect them. If iOS holds the push back, the app still collects them the next
+   * time it runs, which the moving geofence makes happen as soon as the owner moves.
+   */
+  async sendWatch(deviceId: string, wake: boolean) {
+    const device = this.devices.get(deviceId);
+    if (!device) return;
+    const socket = this.sockets.get(deviceId);
+    if (socket) {
+      socket.send(JSON.stringify({ type: "watch", ...this.watchFor(deviceId) }));
+      return;
+    }
+    if (!wake || !this.apns || !device.push) return;
+    const result = await this.apns.send(device.push.token, device.push.environment, { aps: { "content-available": 1 }, kind: "watch" }, {
+      pushType: "background",
+      priority: 5,
+      ttlSeconds: 3600,
+      collapseId: undefined,
+    });
+    log(`background push to ${device.name} (watch): ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
+    this.handleFailedPush(device, result);
+  }
+
+  /** Waits until the phone reports that it watches this found location. */
+  async waitForWatching(deviceId: string, locationId: string, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      if (this.devices.get(deviceId)?.watching?.includes(locationId)) return true;
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
 
   pendingFor(deviceId: string) {
     return [...this.pending.values()]

@@ -29,6 +29,7 @@ triggers.attach({
     const result = await hub.sendNotification(device, { title, body, interruptionLevel: "time_sensitive", thread: "place-triggers", sender: "Agent Utilities" });
     return result.ok;
   },
+  watchChanged: (id, added) => void hub.sendWatch(id, added),
 });
 triggers.start();
 const handleMcp = createMcpHandler(hub, config);
@@ -147,7 +148,7 @@ const server = Bun.serve<DeviceSocketData>({
       case "/api/device/pending": {
         const deviceId = url.searchParams.get("deviceId");
         if (!deviceId) return Response.json({ error: "deviceId is required" }, { status: 400 });
-        return Response.json({ pending: hub.pendingFor(deviceId) });
+        return Response.json({ pending: hub.pendingFor(deviceId), ...hub.watchFor(deviceId) });
       }
 
       default:

@@ -320,3 +320,166 @@ test("agents see places, arm, test and cancel triggers through MCP; reminders ta
   const timeline = (await call(handler, "get_location_history", { hours: 3 })).structuredContent.timeline;
   expect(timeline.at(-1)).toMatchObject({ place: "Home", address: "10 Downing St" });
 });
+
+test("found locations: kept by id, watched while an armed trigger needs them, dropped once it fires", async () => {
+  const { store, webhook } = setup();
+  const changes: boolean[] = [];
+  store.attach({
+    device: () => ({ name: "iPhone", timeZone: "Europe/London", places: [HOME] }),
+    notify: async () => true,
+    watchChanged: (_id, added) => changes.push(added),
+  });
+  const t0 = Date.now();
+  const [station, other] = store.saveLocations("phone", [
+    { name: "Chelmsford", address: "Duke St, Chelmsford CM1 1HT", category: "Train station", latitude: 51.7365, longitude: 0.4686 },
+    { name: "Chelmsford Bus Station", latitude: 51.7357, longitude: 0.4677 },
+  ], t0);
+  expect(station!.id).toStartWith("loc_");
+  expect(store.location("phone", station!.id)).toMatchObject({ name: "Chelmsford", category: "Train station" });
+  expect(store.location("other-phone", station!.id)).toBeUndefined();
+  expect(store.watchList("phone")).toEqual([]);
+
+  // Arming watches it (radius clamped to what iOS can do); a second trigger at the same place doesn't duplicate it.
+  const once = store.createLocationTrigger("phone", station!, 20, { on: "arrive", note: "Text Sam" }, t0);
+  const every = store.createLocationTrigger("phone", station!, 300, { on: "leave", repeat: true }, t0);
+  expect(changes).toEqual([true, true]);
+  expect(store.watchList("phone")).toEqual([{ id: station!.id, name: "Chelmsford", latitude: 51.7365, longitude: 0.4686, radius: 300 }]);
+  const expiring = store.createLocationTrigger("phone", other!, 200, { on: "arrive", expires: t0 + HOUR }, t0);
+  expect(store.watchList("phone", t0 + 2 * HOUR).map((w) => w.id)).toEqual([station!.id]);
+  store.cancelTrigger("phone", expiring.id);
+  expect(changes.at(-1)).toBe(false);
+
+  // Arriving fires the one-shot trigger with the location's name; the repeating one keeps it watched.
+  store.handleEvent("phone", { kind: "outside", place: { id: station!.id }, timestamp: new Date(t0 + MIN).toISOString() }, t0 + MIN);
+  const arrived = store.handleEvent("phone", { kind: "arrive", place: { id: station!.id }, timestamp: new Date(t0 + HOUR).toISOString() }, t0 + HOUR);
+  expect(arrived.result).toContain(`fired ${once.id}`);
+  await store.deliverDue(t0 + HOUR);
+  expect(webhook.received.at(-1)!.json).toMatchObject({ trigger: once.id, place: "Chelmsford", kind: "arrive", data: { note: "Text Sam" } });
+  expect(store.trigger("phone", once.id)?.status).toBe("done");
+  expect(store.watchList("phone", t0 + HOUR).map((w) => w.id)).toEqual([station!.id]);
+
+  // Cancelling the last trigger stops the watch; unused results are pruned after 30 days, used ones kept.
+  store.cancelTrigger("phone", every.id);
+  expect(store.watchList("phone", t0 + HOUR)).toEqual([]);
+  expect(changes.at(-1)).toBe(false);
+  const [unused] = store.saveLocations("phone", [{ name: "Unused", latitude: 1, longitude: 1 }], t0);
+  store.prune(t0 + 31 * 86_400_000);
+  expect(store.location("phone", unused!.id)).toBeUndefined();
+  expect(store.location("phone", station!.id)).toBeDefined();
+});
+
+/** A connected iPhone that answers searches from `results` and confirms the locations it's told to watch. */
+function fakePhone(hub: DeviceHub, results: unknown[], options: { confirms?: boolean } = {}) {
+  const received: any[] = [];
+  const hello = (extra: Record<string, unknown> = {}) =>
+    hub.handleMessage(
+      {
+        type: "hello",
+        device: { id: "phone", name: "iPhone", platform: "iOS", timeZone: "Europe/London" },
+        permissions: { sharingEnabled: true, backgroundEnabled: true, historyEnabled: true },
+        history: { placesMonitored: 1, leash: true },
+        places: [HOME],
+        ...extra,
+      },
+      socket as any,
+    ) as any;
+  const socket = {
+    data: {} as { deviceId?: string },
+    close() {},
+    send(text: string) {
+      const message = JSON.parse(text);
+      received.push(message);
+      setTimeout(() => {
+        if (message.type === "command" && message.command === "search_locations") {
+          hub.handleMessage({ type: "command_result", requestId: message.requestId, ok: true, result: { results } }, socket as any);
+        } else if (message.type === "watch" && options.confirms !== false) {
+          hello({ watching: message.watch.map((w: SavedPlace) => w.id) });
+        }
+      }, 5);
+    },
+  };
+  return { received, hello };
+}
+
+test("agents find a location, arm a trigger there, and the phone is told to watch it", async () => {
+  const dir = tempDir();
+  const webhook = fakeWebhook();
+  const store = new PlaceTriggers(join(dir, "triggers.sqlite"), EVENTS, webhook.send);
+  const hub = new DeviceHub(dir, null, null, store);
+  store.attach({
+    device: (id) => {
+      const d = hub.device(id);
+      return d && { name: d.name, timeZone: d.timeZone, places: d.places ?? [] };
+    },
+    notify: async () => true,
+    watchChanged: (id, added) => void hub.sendWatch(id, added),
+  });
+  const handler = createMcpHandler(hub, config(dir));
+  const phone = fakePhone(hub, [
+    { name: "Chelmsford", address: "Duke St, Chelmsford, CM1 1HT, England", category: "Train station", latitude: 51.7365, longitude: 0.4686 },
+    { name: "Chelmsford Station Car Park", address: "Station Approach, Chelmsford", category: "Parking", latitude: 51.7372, longitude: 0.4673 },
+    { name: "Broken", latitude: "x", longitude: 0 },
+  ]);
+  expect(phone.hello().watch).toEqual([]);
+  hub.handleMessage({ type: "location", deviceId: "phone", location: { latitude: 51.5007, longitude: -0.1246, horizontalAccuracy: 10, timestamp: new Date().toISOString() } });
+
+  const searched = (await call(handler, "find_location", { query: "Chelmsford train station" })).structuredContent;
+  const search = phone.received.find((m) => m.type === "command");
+  expect(search.params).toMatchObject({ query: "Chelmsford train station", latitude: 51.5007, longitude: -0.1246 });
+  expect(searched.count).toBe(2);
+  expect(searched.guidance).toContain("ask them to choose");
+  const station = searched.results[0];
+  expect(station).toMatchObject({ name: "Chelmsford", kind: "Train station", address: "Duke St, Chelmsford, CM1 1HT, England" });
+  expect(station.location_id).toStartWith("loc_");
+  expect(station.distance_km).toBeGreaterThan(40);
+  expect(station.distance_km).toBeLessThan(50);
+
+  // Exactly one of place and location; an unknown id says to search.
+  expect((await call(handler, "create_place_trigger", { on: "arrive" })).structuredContent.code).toBe("invalid");
+  expect((await call(handler, "create_place_trigger", { place: "Home", location: station.location_id, on: "arrive" })).structuredContent.code).toBe("invalid");
+  expect((await call(handler, "create_place_trigger", { location: "loc_nope", on: "arrive" })).structuredContent.message).toContain("find_location");
+  expect((await call(handler, "create_place_trigger", { place: "Chelmsford station", on: "arrive" })).structuredContent.message).toContain("find_location");
+
+  const created = (await call(handler, "create_place_trigger", { location: station.location_id, on: "arrive", note: "Remind them to buy a ticket" })).structuredContent;
+  expect(created.armed_on_phone).toBe(true);
+  expect(created.trigger).toMatchObject({ place: "Chelmsford", on: "arrive", watched_on_phone: true, location: { radius_meters: 200, address: station.address } });
+  expect(created.trigger.place_removed).toBeUndefined();
+  expect(created.next_steps).toContain("Duke St");
+  const watch = phone.received.find((m) => m.type === "watch");
+  expect(watch.watch).toEqual([{ id: station.location_id, name: "Chelmsford", latitude: 51.7365, longitude: 0.4686, radius: 200 }]);
+  expect(phone.hello().watch.map((w: SavedPlace) => w.id)).toEqual([station.location_id]);
+
+  // The phone's geofence fires it; then the phone is told to stop watching.
+  hub.handleMessage({ type: "place", deviceId: "phone", kind: "arrive", place: { id: station.location_id }, timestamp: new Date().toISOString() });
+  await store.deliverDue();
+  expect(webhook.received.at(-1)!.json).toMatchObject({ trigger: created.trigger.id, place: "Chelmsford", data: { note: "Remind them to buy a ticket" } });
+  await Bun.sleep(20);
+  expect(phone.received.at(-1)).toEqual({ type: "watch", watch: [] });
+
+  // At most five found locations are watched at once.
+  for (let i = 0; i < 5; i++) {
+    const [extra] = store.saveLocations("phone", [{ name: `Place ${i}`, latitude: 51 + i / 100, longitude: 0 }]);
+    expect((await call(handler, "create_place_trigger", { location: extra!.id, on: "arrive" })).structuredContent.status).toBe("ok");
+  }
+  const full = (await call(handler, "create_place_trigger", { location: station.location_id, on: "arrive" })).structuredContent;
+  expect(full.code).toBe("limit");
+});
+
+test("a phone that doesn't confirm in time still gets the trigger, with a note", async () => {
+  const dir = tempDir();
+  const store = new PlaceTriggers(join(dir, "triggers.sqlite"), EVENTS, fakeWebhook().send);
+  const hub = new DeviceHub(dir, null, null, store);
+  store.attach({ device: () => ({ name: "iPhone", places: [] }), notify: async () => true, watchChanged: (id, added) => void hub.sendWatch(id, added) });
+  const handler = createMcpHandler(hub, { ...config(dir) });
+  const phone = fakePhone(hub, [], { confirms: false });
+  phone.hello();
+  const none = (await call(handler, "find_location", { query: "Nowhere at all" })).structuredContent;
+  expect(none).toMatchObject({ count: 0, searched_near: "anywhere (no recent location for the user)" });
+  expect(none.guidance).toContain("more detail");
+  const [spot] = store.saveLocations("phone", [{ name: "Spot", latitude: 51, longitude: 0 }]);
+  const started = Date.now();
+  const created = (await call(handler, "create_place_trigger", { location: spot!.id, on: "leave" })).structuredContent;
+  expect(Date.now() - started).toBeGreaterThanOrEqual(9_000);
+  expect(created).toMatchObject({ status: "ok", armed_on_phone: false });
+  expect(created.notes.join(" ")).toContain("next time the app checks in");
+}, 20_000);

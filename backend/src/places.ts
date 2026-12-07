@@ -11,6 +11,10 @@ import { formatInZone, isValidTimeZone } from "./geo";
  * server POSTs a signed event to the configured webhook (the Executor app, which raises it as an MCP event the
  * agent subscribed to). Only armed triggers send anything: arriving home with nothing armed wakes nobody.
  *
+ * Agents can also arm a trigger at a location they looked up (find_location, Apple Maps on the phone): the server
+ * keeps it, and the phone watches it with a geofence until no armed trigger needs it. Watched locations travel to
+ * the phone in the welcome that answers each hello (and in a `watch` message when they change).
+ *
  * Logs name places and triggers by id only: place names and notes are the owner's.
  */
 
@@ -21,6 +25,19 @@ export interface SavedPlace {
   longitude: number;
   /** Geofence radius in metres. */
   radius: number;
+}
+
+/** A location found with find_location, kept so a trigger can use it by id (its id starts with "loc_"). */
+export interface FoundLocation {
+  id: string;
+  name: string;
+  address?: string;
+  category?: string;
+  latitude: number;
+  longitude: number;
+  /** Geofence radius in metres, set when a trigger uses the location. */
+  radius?: number;
+  created: number;
 }
 
 export type PlaceEventKind = "arrive" | "leave" | "inside" | "outside";
@@ -69,6 +86,8 @@ export interface TriggerHost {
   device(deviceId: string): { name: string; timeZone?: string; places: SavedPlace[] } | undefined;
   /** Shows the owner a notification; used when a fired trigger can't reach the agent. */
   notify(deviceId: string, title: string, body: string): Promise<boolean>;
+  /** The locations a device should watch changed: tell it (and wake it when one was added). */
+  watchChanged?(deviceId: string, added: boolean): void;
 }
 
 /** A departure only counts once the phone has been outside this long: an arrival sooner was GPS drift. */
@@ -80,6 +99,21 @@ export const DELIVERY_GIVE_UP_MS = 6 * 3600_000;
 const RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000];
 const MAX_NOTE = 1000;
 const MAX_PLACES = 20;
+/**
+ * Found locations a phone watches at once. iOS gives an app 20 geofences: up to 14 saved places, the moving
+ * geofence, and these.
+ */
+export const MAX_WATCHED_LOCATIONS = 5;
+/** Geofence radius for a found location unless the agent picks one; iOS can't do much better than 100 m. */
+export const DEFAULT_LOCATION_RADIUS = 200;
+export const MIN_LOCATION_RADIUS = 100;
+export const MAX_LOCATION_RADIUS = 2000;
+/** Search results no trigger used are forgotten after this long. */
+const LOCATION_RETENTION_MS = 30 * 86_400_000;
+
+export function isLocationId(id: string): boolean {
+  return id.startsWith("loc_");
+}
 
 type Row = Record<string, any>;
 
@@ -173,6 +207,17 @@ export class PlaceTriggers {
         last_error TEXT
       );
       CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries (delivered, failed, next_attempt);
+      CREATE TABLE IF NOT EXISTS locations (
+        id TEXT PRIMARY KEY,
+        device_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        address TEXT,
+        category TEXT,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        radius INTEGER,
+        created INTEGER NOT NULL
+      );
     `);
   }
 
@@ -291,10 +336,12 @@ export class PlaceTriggers {
       .query("SELECT * FROM triggers WHERE device_id = ? AND place_id = ? AND on_event = ? AND status = 'active' ORDER BY created")
       .all(deviceId, placeId, on) as Row[];
     const fired: string[] = [];
+    let unwatched = false;
     for (const row of rows) {
       const trigger = toTrigger(row);
       if (trigger.expires !== undefined && trigger.expires < t) {
         this.db.query("UPDATE triggers SET status = 'expired' WHERE id = ?").run(trigger.id);
+        unwatched ||= isLocationId(placeId);
         continue;
       }
       // Made after this happened (an old event the phone uploaded late).
@@ -304,7 +351,10 @@ export class PlaceTriggers {
         .query("UPDATE triggers SET fired_count = fired_count + 1, last_fired = ?, status = ? WHERE id = ?")
         .run(t, trigger.repeat ? "active" : "done", trigger.id);
       fired.push(trigger.id);
+      unwatched ||= isLocationId(placeId) && !trigger.repeat;
     }
+    // A found location nothing waits on any more: the phone can stop watching it.
+    if (unwatched) this.host?.watchChanged?.(deviceId, false);
     if (fired.length) void this.deliverDue(now);
     return fired.length ? `, fired ${fired.join(", ")}` : "";
   }
@@ -350,6 +400,60 @@ export class PlaceTriggers {
     return this.trigger(deviceId, id)!;
   }
 
+  /** Arms a trigger at a found location; the phone is told to start watching it. */
+  createLocationTrigger(
+    deviceId: string,
+    location: FoundLocation,
+    radius: number,
+    options: { on: TriggerOn; note?: string; repeat?: boolean; expires?: number },
+    now = Date.now(),
+  ): PlaceTrigger {
+    const meters = Math.round(Math.min(Math.max(radius, MIN_LOCATION_RADIUS), MAX_LOCATION_RADIUS));
+    this.db.query("UPDATE locations SET radius = ? WHERE id = ? AND device_id = ?").run(meters, location.id, deviceId);
+    const trigger = this.createTrigger(
+      deviceId,
+      { id: location.id, name: location.name, latitude: location.latitude, longitude: location.longitude, radius: meters },
+      options,
+      now,
+    );
+    this.host?.watchChanged?.(deviceId, true);
+    return trigger;
+  }
+
+  // MARK: Found locations
+
+  /** Keeps search results so a trigger can use one by id. */
+  saveLocations(deviceId: string, items: Omit<FoundLocation, "id" | "created">[], now = Date.now()): FoundLocation[] {
+    const insert = this.db.query(
+      "INSERT INTO locations (id, device_id, name, address, category, latitude, longitude, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    );
+    return items.map((item) => {
+      const id = `loc_${randomBytes(6).toString("hex")}`;
+      insert.run(id, deviceId, item.name, item.address ?? null, item.category ?? null, item.latitude, item.longitude, now);
+      return { ...item, id, created: now };
+    });
+  }
+
+  location(deviceId: string, id: string): FoundLocation | undefined {
+    const row = this.db.query("SELECT * FROM locations WHERE device_id = ? AND id = ?").get(deviceId, id.trim()) as Row | null;
+    return row ? toLocation(row) : undefined;
+  }
+
+  /** The found locations a device should watch: those an armed, unexpired trigger waits on. */
+  watchList(deviceId: string, now = Date.now()): SavedPlace[] {
+    const rows = this.db
+      .query(
+        `SELECT * FROM locations WHERE device_id = ? AND id IN (
+           SELECT place_id FROM triggers WHERE device_id = ? AND status = 'active' AND (expires IS NULL OR expires > ?)
+         ) ORDER BY created`,
+      )
+      .all(deviceId, deviceId, now) as Row[];
+    return rows.map((row) => {
+      const location = toLocation(row);
+      return { id: location.id, name: location.name, latitude: location.latitude, longitude: location.longitude, radius: location.radius ?? DEFAULT_LOCATION_RADIUS };
+    });
+  }
+
   trigger(deviceId: string, id: string): PlaceTrigger | undefined {
     const row = this.db.query("SELECT * FROM triggers WHERE device_id = ? AND id = ?").get(deviceId, id.trim()) as Row | null;
     return row ? this.withDelivery(toTrigger(row)) : undefined;
@@ -370,6 +474,7 @@ export class PlaceTriggers {
     if (trigger.status === "active") {
       this.db.query("UPDATE triggers SET status = 'cancelled' WHERE id = ?").run(trigger.id);
       log(`${this.deviceName(deviceId)}: trigger ${trigger.id} cancelled`);
+      if (isLocationId(trigger.placeId)) this.host?.watchChanged?.(deviceId, false);
     }
     return this.trigger(deviceId, trigger.id);
   }
@@ -536,6 +641,9 @@ export class PlaceTriggers {
     this.db.query("DELETE FROM place_events WHERE t < ?").run(cutoff);
     this.db.query("DELETE FROM deliveries WHERE created < ?").run(now - 30 * 86_400_000);
     this.db.query("DELETE FROM triggers WHERE status != 'active' AND coalesce(last_fired, created) < ?").run(cutoff);
+    this.db
+      .query("DELETE FROM locations WHERE created < ? AND id NOT IN (SELECT place_id FROM triggers)")
+      .run(now - LOCATION_RETENTION_MS);
   }
 
   private deviceName(deviceId: string): string {
@@ -557,6 +665,19 @@ function toTrigger(row: Row): PlaceTrigger {
     status: row.status,
     firedCount: Number(row.fired_count),
     lastFired: row.last_fired === null ? undefined : Number(row.last_fired),
+  };
+}
+
+function toLocation(row: Row): FoundLocation {
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address ?? undefined,
+    category: row.category ?? undefined,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    radius: row.radius === null ? undefined : Number(row.radius),
+    created: Number(row.created),
   };
 }
 
