@@ -1,6 +1,6 @@
 # Agent Utilities
 
-Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. From your iPhone, agents can get your **live location** (a fresh GPS fix, usually in under a second), read and manage **Apple Reminders**, **send you notifications**, look up **contacts**, and read **steps, motion activity and device status**.
+Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. From your iPhone, agents can get your **live location** (a fresh GPS fix, usually in under a second) and your **location history** (where you've been, as a timeline of places and journeys), read and manage **Apple Reminders**, **send you notifications**, look up **contacts**, and read **steps, motion activity and device status**.
 
 ```
 ┌────────────┐  MCP (HTTP)   ┌──────────────────────┐  WebSocket / APNs push  ┌──────────────────┐
@@ -19,7 +19,7 @@ Agent Utilities gives AI agents controlled access to your own devices through an
 1. **WebSocket**: while the app is open (or for the few seconds after it was woken), the request goes straight down the socket.
 2. **Silent push** (APNs `content-available`): this is the normal path when the app is in the background. If the socket is down, or the phone hasn't acknowledged within 4 s, the server sends a background push. iOS wakes or relaunches the app, it takes one high-accuracy fix and answers over HTTP. On an iPhone 14 Pro this answered in about 0.5 s from both a suspended and a terminated app.
 
-The app deliberately does **not** keep any always-on location service. A continuous session, or even significant-change monitoring, keeps the location arrow showing permanently. Location is only used for the second or so it takes to answer a request (with Always access and the background indicator off). The optional *Update location in the background* setting turns on significant-change monitoring to keep `get_last_known_location` fresh; it is off by default because iOS shows the arrow while it's on.
+The app deliberately does **not** keep any always-on location service. A continuous session, or even significant-change monitoring, keeps the location arrow showing permanently. Location is only used for the second or so it takes to answer a request (with Always access and the background indicator off). The optional *Update location in the background* setting turns on significant-change monitoring to keep `get_last_known_location` fresh, and *Location history* adds visit monitoring on top (see [Location history](#location-history)); both are off by default because iOS shows the arrow while they're on. Neither raises the Dynamic Island's background-location pill.
 3. **Visible notification**: if there is still no answer 7 s later (for example the app was force-quit from the app switcher, which blocks silent pushes), the server sends an alert: *"An agent wants your current location. Tap to share it."* Tapping it opens the app and answers every pending request.
 
 If the app can't get a fix in the background itself (for example with only *While Using* access), it posts its own notification asking you to open it, and tells the server it is `awaiting_user`. Whenever you're asked to tap a notification, the agent's call keeps waiting for at least another 30 s (`USER_RESPONSE_SECONDS`), even past its normal timeout. If location permission hasn't been granted yet, tapping opens the app, shows the iOS prompt and answers as soon as you allow it. If the agent's call has already timed out by the time you tap, the fresh location is stored and `get_last_known_location` returns it.
@@ -31,7 +31,8 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 | Tool | What it does |
 |------|--------------|
 | `get_current_location` | Fresh fix from the phone: latitude, longitude, accuracy, altitude, speed, address, city, country, and Apple Maps and Google Maps links. Options: `device`, `max_age_seconds` (accept a recent stored fix), `timeout_seconds` (5–120, default 30). Falls back to the last known location, with its age, if the phone can't be reached. |
-| `get_last_known_location` | The most recent stored fix without contacting the phone. Kept fresh by background updates while the background session runs. |
+| `get_last_known_location` | The most recent stored fix without contacting the phone. Kept fresh by significant-change updates while *Update location in the background* is on. |
+| `get_location_history` | Where the user has been, read from the server (never wakes the phone): a timeline of **stays** (place name and address when known, arrival, departure, duration, whether it's ongoing) and **moves** between them (distance, duration, average speed, likely mode), the **top places** by time spent, the last known location and the recording status. Ranges: `range` (`last_hour`, `last_3_hours`, `last_6_hours`, `last_12_hours`, `last_24_hours` (default), `today`, `yesterday`, `last_7_days`, `last_30_days`; days follow the phone's time zone), or `hours`/`days` back from now, or `start`/`end` (ISO 8601, local time without an offset, or a bare date). `include_points` adds the raw points (thinned to `max_points`, default 300). Times come back in the phone's time zone with their offset. |
 | `list_devices` | Registered devices: connection state, push availability, time zone, location permission and accuracy, battery level, and each feature's on/off state and permission (on a Mac: Full Disk Access, Notes automation, Contacts, open at login, setup and each switch). |
 | `send_notification` | Shows a notification on the phone: `title`, `body` (about four lines in the banner), optional `subtitle`, `interruption_level` (`passive`, `active`, `time_sensitive`), `sound`, `url` (shown as a link) and `thread`. It is a communication notification: a pastel purple bell avatar with the app icon as a badge (only agent messages look like this; request prompts and receipts use the normal app icon). Works with the app closed. Tapping it opens the app with the full message in a sheet. |
 | `list_reminder_lists` | Reminder lists with colour, account, number of open reminders and which one is the default. |
@@ -54,6 +55,25 @@ Reminders, contacts, motion and status tools are *commands*. They travel like lo
 When a command needs an iOS permission that hasn't been granted yet, it can't ask from the background. The owner gets *“An agent wants to add the reminder “Buy milk”. Tap to allow Reminders access.”*, the call waits (`awaiting_user`), and tapping opens the app, shows the iOS prompt and finishes the command. Errors come back to the agent as `permission_needed`, `denied`, `feature_disabled`, `not_found`, `invalid` or `failed`, each with a readable message.
 
 None of these features use location services, so none of them can turn on the location indicator. Location-based reminder alerts are monitored by iOS's Reminders service, not by this app.
+
+## Location history
+
+With **Update location in the background** and **Location history** on, the iPhone records where you go and the server keeps it for `get_location_history`.
+
+**Collecting it (on the phone).** Only iOS's two lowest-power location services are used, the same approach as Life360-style apps with Always access:
+
+- **Significant-change monitoring** delivers a fix about every 500 m of movement, at most every few minutes, and nothing while you stay put. It is mostly cell-tower and Wi-Fi based and relaunches the app in the background, even after iOS terminated it. When a fix is only cell-tower accurate (worse than ±200 m), the app asks once for a ±100 m fix (Wi-Fi positioning, no GPS) for at most 8 s.
+- **Visit monitoring** reports arriving at a place and leaving it, with times and a coordinate averaged over the stay. Each place is named once with Apple Maps reverse geocoding (for example *Tesco Express* or a street address).
+
+There is no continuous GPS, no `CLBackgroundActivitySession` and `showsBackgroundLocationIndicator` stays off, so the Dynamic Island never shows the blue background-location pill. iOS's small status-bar arrow does show while monitoring is on, as for any app with Always access that uses these services.
+
+**Syncing it.** Each fix or visit is sent while the app is awake for it anyway (one small HTTPS request, no extra wake-ups). If that fails (no signal), it waits in a queue on the phone (`history-queue.json` in Application Support, up to 5,000 items) and goes up in batches of 200 with the next delivery, wake-up or socket connection. Messages are idempotent (keyed by device and time), so a batch that's resent is ignored rather than doubled.
+
+**Storing it (on the server).** `history.sqlite` in `DATA_DIR` (SQLite through `bun:sqlite`, so still no dependencies) holds `points` (time, coordinate, accuracy, altitude, speed, course, source: `update`, `request` or `manual`, and a short address when the phone looked one up) and `visits` (arrival, departure, coordinate, accuracy, name, address, city, country). iOS reports a visit twice, on arrival and on departure, and the server joins the two. Fixes from agent requests and *Send Location Now* are recorded too. Nothing is stored while the phone reports history off, and **Delete Location History** in the app's Settings deletes everything the server holds for that phone.
+
+**Building the timeline.** Visits become stays. An open visit (iOS hasn't reported leaving yet) ends at the next visit or the first point more than 300 m away; otherwise it's ongoing. A gap of 45 minutes or more between two points becomes an inferred stay near the first one, since significant-change updates stop while you stay put. The points between stays become moves: straight-line distance, so real routes are longer.
+
+**Checking on it.** The server logs every stored point and visit, every query and every prune under `[history]` (accuracy, source and times only, never coordinates or place names): `docker compose logs agent-utilities | grep history`. The phone logs refinements, visits, uploads and queue sizes to its diagnostics log (lines starting `history:`), and reports in each `hello` whether significant-change and visit monitoring are registered, how many items are queued, and the last event, upload and error. `list_devices` (`location_history`) and `get_location_history` (`recording`) show that report.
 
 ## Running the backend
 
@@ -82,13 +102,14 @@ bun run dev    # watches for changes; listens on :8787
 |----------|---------|---------|
 | `AUTH_TOKEN` | generated into `DATA_DIR/auth-token` | Shared secret for MCP clients and the app. Sent as `Authorization: Bearer <token>` or `?token=<token>`. |
 | `PORT` | `8787` | HTTP port. |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Device registry, last known locations and the generated token. |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Device registry, last known locations, the location history (`history.sqlite`) and the generated token. |
 | `APNS_KEY_ID` / `APNS_TEAM_ID` | none | Enable push wake-ups (APNs token auth). |
 | `APNS_KEY_PATH` or `APNS_KEY` | none | The `.p8` key file, or its PEM contents (with `\n` escapes allowed). |
 | `APNS_TOPIC` | `bartoszbak.org.agent-utilities` | The app's bundle id. |
 | `APNS_ENV` | `sandbox` | Fallback only; the app reports its own environment (Xcode builds use `sandbox`, TestFlight/App Store builds use `production`). |
 | `REQUEST_TIMEOUT_SECONDS` | `30` | Default wait for `get_current_location`. |
 | `USER_RESPONSE_SECONDS` | `30` | Minimum time to keep waiting once the owner is asked to tap a notification (10–110). |
+| `LOCATION_HISTORY_DAYS` | `365` | How long location history is kept; `0` keeps it forever. Older points and visits are pruned every 6 hours. |
 
 Put the server behind HTTPS (for example a reverse proxy or Tailscale) when hosting it publicly. The app accepts plain `http://` too, so a LAN address works for development.
 
@@ -142,8 +163,9 @@ In the app, open **Settings** and:
 2. Enter the **server URL** and **access token**. The Status section shows *Connected* once the socket is up.
 3. Under **Agent Access**, allow Reminders, Contacts and Motion & Fitness (each can be switched off), and make sure notifications are allowed.
 4. Optionally turn on **Update location in the background** so `get_last_known_location` stays fresh between requests. It uses significant-change monitoring, so iOS shows the location arrow while it's on. Live requests work either way through push wake-ups.
+5. With background updates on, **Location history** (on by default) also records the places you visit for `get_location_history`. **Delete Location History** removes what the server has stored.
 
-You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`.
+You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`. `-AUSet sharingEnabled=1,backgroundUpdatesEnabled=1,locationHistoryEnabled=1` sets the location switches, and Debug builds take `-AUTestVisit` to record a visit where the device is (useful in the simulator, which never reports visits, with `xcrun simctl privacy <udid> grant location-always bartoszbak.org.agent-utilities` and `xcrun simctl location <udid> start …` to drive a route).
 
 **Diagnostics:** the app and its extension log connections, wake-ups and requests to `Library/Logs/agent-utilities.log` in the app group container (extension lines start with `[nse]`). Export it from Settings → Diagnostics, or pull it from a connected device:
 
@@ -157,12 +179,13 @@ xcrun devicectl device copy from --device <udid> --domain-type appGroupDataConta
 
 The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no socket, for example during a push wake, it sends the same messages to `POST /api/device/messages`.
 
-- App → server: `hello` (device info and time zone, permissions and per-feature state, battery, push token), `location` (optionally with `requestId`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
+- App → server: `hello` (device info and time zone, permissions and per-feature state including `historyEnabled`, battery, push token, and `history`: `{significantChanges, visitsMonitoring, pending, lastEventAt, lastUploadAt, lastError}`), `location` (optionally with `requestId`), `visit` (`{latitude, longitude, horizontalAccuracy, arrival?, departure?, name?, address?}`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
 - Server → app: `welcome` (with any pending requests), `location_request`, `command` (`command`, `params`).
 - A Mac's `hello` can also declare `toolsets`: `[{prefix, source, version, instructions, tools: [{name, description, inputSchema, outputSchema?}]}]`. The server lists each tool as `prefix + name` with an added `device` property, adds the toolset's instructions (tool names in backticks get the prefix) to the MCP instructions, and routes calls to a device whose `capabilities` include the prefixed name. Results pass through as MCP content, images included. A hello without the field keeps the previous toolsets; an empty list removes them.
 - `POST /device/files?name=…` (device token, raw body up to 1 GB) stores a file and answers `{url, path, size, mimeType, expiresAt}`; `GET /files/<id>/<name>` serves it for 24 hours to anyone with the link (images, video, PDF and plain text inline, everything else as a download, always sandboxed). At most 4 GB are kept; the oldest go first.
 - Pushes carry the same request (`kind: location_request | command`, or `agent_message` for `send_notification`). Oversized parameters are left out (`fetch: true`) and fetched from the pending list.
 - `GET /api/device/pending?deviceId=…` lists requests that are still waiting, so a freshly opened or woken app can answer them.
+- `POST /api/device/messages` also takes an array of messages (the queued history) and answers each one; `POST /api/device/history/delete` (`{deviceId}`) deletes a device's location history.
 
 ## Limits
 
