@@ -48,11 +48,12 @@ struct LocationAddress {
 }
 
 /// Wraps CLLocationManager: authorization, one-shot fresh fixes for agent requests, and the owner's opt-in
-/// low-power monitoring (significant changes, plus visits for the location history).
+/// low-power monitoring (significant changes, visits and geofences: the saved places, plus the moving geofence
+/// that wakes the app every few hundred metres for the location history).
 ///
 /// Nothing here may raise the Dynamic Island's background-location pill: no `CLBackgroundActivitySession`, no
-/// continuous updates, and `showsBackgroundLocationIndicator` stays off. Significant-change and visit monitoring
-/// are the system's own low-power services (the approach Life360 and similar apps use with Always access).
+/// continuous updates, and `showsBackgroundLocationIndicator` stays off. Significant-change, visit and region
+/// monitoring are the system's own low-power services (the approach Life360 and similar apps use with Always access).
 @MainActor
 final class LocationService: NSObject, ObservableObject {
     static let shared = LocationService()
@@ -65,6 +66,11 @@ final class LocationService: NSObject, ObservableObject {
     var onBackgroundUpdate: (([CLLocation]) -> Void)?
     /// Called when iOS reports arriving at or leaving a place (visit monitoring, location history only).
     var onVisit: ((CLVisit) -> Void)?
+    /// Called when the phone crosses a saved place's geofence ("arrive"/"leave") or iOS reports which side of it
+    /// the phone is on ("inside"/"outside", after the place was added or when the app launches).
+    var onPlaceEvent: ((_ placeID: String, _ kind: String, _ location: CLLocation?) -> Void)?
+    /// Called when the phone leaves the moving geofence around the last history point.
+    var onLeashExit: ((CLLocation?) -> Void)?
     var onAuthorizationChange: (() -> Void)?
 
     private let manager = CLLocationManager()
@@ -74,6 +80,14 @@ final class LocationService: NSObject, ObservableObject {
     /// Visit monitoring: the lowest-power location service there is; on only while location history is.
     private(set) var isMonitoringVisits = false
     var isMonitoringSignificantChanges: Bool { isPassiveMonitoring }
+    /// Saved places with a geofence registered with iOS.
+    private(set) var monitoredPlaceCount = 0
+    /// Regions whose current state was asked for; their next state report goes to `onPlaceEvent`.
+    private var pendingStateRequests = Set<String>()
+    private var leashArmedAt: Date?
+    static let leashID = "au.leash"
+    static let placePrefix = "au.place."
+    private static let lastStateCheckKey = "placesLastStateCheck"
     private var wantsAlwaysUpgrade = false
     private var authorizationWaiters: [CheckedContinuation<Void, Never>] = []
 
@@ -179,7 +193,100 @@ final class LocationService: NSObject, ObservableObject {
             manager.stopMonitoringVisits()
         }
         isMonitoringVisits = wantsVisits
+        syncRegions(allowed: wantsBackground && authorization == .authorizedAlways)
         updateEngine()
+    }
+
+    // MARK: Geofences
+
+    var isLeashArmed: Bool { manager.monitoredRegions.contains { $0.identifier == Self.leashID } }
+
+    /// One geofence per saved place (arrivals and departures, for place triggers), plus the moving geofence while
+    /// location history is on. Region monitoring needs Always access; it relaunches the app in the background.
+    private func syncRegions(allowed: Bool) {
+        // The classic region API, not CLMonitor: it's the dependable one in the field. iOS 27 simulators report it
+        // unavailable (it fails with kCLErrorDomain 5 there); real devices support it.
+        let available = allowed && CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
+        var desired: [String: CLCircularRegion] = [:]
+        if available {
+            for place in PlacesStore.shared.places.prefix(PlacesStore.maxPlaces) {
+                let radius = min(max(place.radius, 100), manager.maximumRegionMonitoringDistance)
+                let region = CLCircularRegion(center: place.coordinate, radius: radius, identifier: Self.placePrefix + place.id)
+                region.notifyOnEntry = true
+                region.notifyOnExit = true
+                desired[region.identifier] = region
+            }
+        }
+        for region in manager.monitoredRegions {
+            if region.identifier == Self.leashID {
+                if available == false || AppSettings.historyEnabled == false {
+                    manager.stopMonitoring(for: region)
+                    DiagnosticsLog.log("history: moving geofence off")
+                }
+                continue
+            }
+            if let wanted = desired[region.identifier], let current = region as? CLCircularRegion,
+               abs(current.center.latitude - wanted.center.latitude) < 1e-6,
+               abs(current.center.longitude - wanted.center.longitude) < 1e-6,
+               abs(current.radius - wanted.radius) < 1 {
+                desired.removeValue(forKey: region.identifier) // Already watched as it should be.
+            } else if desired[region.identifier] == nil {
+                manager.stopMonitoring(for: region)
+                DiagnosticsLog.log("places: stopped watching \(region.identifier.dropFirst(Self.placePrefix.count).prefix(8))")
+            }
+        }
+        for region in desired.values {
+            // Replaces a region with the same identifier (a moved place or a new radius).
+            pendingStateRequests.insert(region.identifier)
+            manager.startMonitoring(for: region)
+            DiagnosticsLog.log("places: watching \(region.identifier.dropFirst(Self.placePrefix.count).prefix(8)) (\(Int(region.radius)) m)")
+        }
+        let count = available ? min(PlacesStore.shared.places.count, PlacesStore.maxPlaces) : 0
+        if count != monitoredPlaceCount || (count == 0 && PlacesStore.shared.places.isEmpty == false) {
+            DiagnosticsLog.log("places: \(count) of \(PlacesStore.shared.places.count) watched (allowed=\(allowed), regions available=\(CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)))")
+        }
+        monitoredPlaceCount = count
+
+        // Now and then, ask which side of each place the phone is on, so the server's view recovers from an event
+        // iOS didn't deliver (the app was force-quit, say). State reports never fire triggers.
+        let defaults = AppSettings.defaults
+        let lastCheck = defaults.object(forKey: Self.lastStateCheckKey) as? Date ?? .distantPast
+        if available, monitoredPlaceCount > 0, Date().timeIntervalSince(lastCheck) > 30 * 60 {
+            defaults.set(Date(), forKey: Self.lastStateCheckKey)
+            for region in manager.monitoredRegions where region.identifier.hasPrefix(Self.placePrefix) && desired[region.identifier] == nil {
+                pendingStateRequests.insert(region.identifier)
+                manager.requestState(for: region)
+            }
+        }
+    }
+
+    /// Moves the moving geofence to `location`: leaving it wakes the app for the next history point.
+    func moveLeash(to location: CLLocation, radius: CLLocationDistance) {
+        guard AppSettings.historyEnabled, authorization == .authorizedAlways,
+              CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
+        let region = CLCircularRegion(center: location.coordinate, radius: min(max(radius, 100), manager.maximumRegionMonitoringDistance), identifier: Self.leashID)
+        region.notifyOnEntry = false
+        region.notifyOnExit = true
+        manager.startMonitoring(for: region)
+        leashArmedAt = Date()
+    }
+
+    private func regionEvent(_ region: CLRegion, kind: String) {
+        let location = manager.location
+        if region.identifier == Self.leashID {
+            guard kind == "leave" else { return }
+            // iOS sometimes reports a region it was just given as already left; the next significant change re-arms it.
+            if let armed = leashArmedAt, Date().timeIntervalSince(armed) < 20 {
+                DiagnosticsLog.log("history: moving geofence left right after arming; ignored")
+                return
+            }
+            DiagnosticsLog.log("history: left the moving geofence")
+            onLeashExit?(location)
+        } else if region.identifier.hasPrefix(Self.placePrefix) {
+            let id = String(region.identifier.dropFirst(Self.placePrefix.count))
+            DiagnosticsLog.log("places: \(kind) \(id.prefix(8))")
+            onPlaceEvent?(id, kind, location)
+        }
     }
 
     /// Runs high-accuracy updates only while a request is waiting for a fix, then stops.
@@ -218,12 +325,12 @@ final class LocationService: NSObject, ObservableObject {
         return try await wait(desiredAccuracy: kCLLocationAccuracyBest, goodEnough: goodEnoughAccuracy, timeout: timeout)
     }
 
-    /// A cheap fix for the location history, when a significant-change update was only cell-tower accurate:
-    /// about 100 m (Wi-Fi positioning, no GPS), for at most a few seconds. Nil if none came or access isn't Always
-    /// (a background fix without Always access would raise the location pill).
-    func quickFix(timeout: TimeInterval = 8) async -> CLLocation? {
+    /// A short, precise fix for the location history when the app is awake anyway (a significant change, the
+    /// moving geofence): about 10 m, for at most a few seconds of GPS. Nil if none came or access isn't Always (a
+    /// background fix without Always access would raise the location pill).
+    func sharpFix(timeout: TimeInterval = 8) async -> CLLocation? {
         guard manager.authorizationStatus == .authorizedAlways else { return nil }
-        return try? await wait(desiredAccuracy: kCLLocationAccuracyHundredMeters, goodEnough: 100, timeout: timeout)
+        return try? await wait(desiredAccuracy: kCLLocationAccuracyNearestTenMeters, goodEnough: 20, timeout: timeout)
     }
 
     private func wait(desiredAccuracy: CLLocationAccuracy, goodEnough: CLLocationAccuracy, timeout: TimeInterval) async throws -> CLLocation {
@@ -318,6 +425,39 @@ extension LocationService: CLLocationManagerDelegate {
             let departure = visit.departureDate == .distantFuture ? "still there" : "left \(visit.departureDate.formatted(date: .omitted, time: .shortened))"
             DiagnosticsLog.log("history: visit arrived \(arrival), \(departure) ±\(Int(visit.horizontalAccuracy))m")
             self.onVisit?(visit)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        Task { @MainActor in self.regionEvent(region, kind: "arrive") }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        Task { @MainActor in self.regionEvent(region, kind: "leave") }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
+        Task { @MainActor in
+            // A place that was just added (or moved): find out which side of it the phone is on.
+            if self.pendingStateRequests.contains(region.identifier) { manager.requestState(for: region) }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        Task { @MainActor in
+            // Only answers to requestState: crossings arrive through didEnter/didExit too.
+            guard self.pendingStateRequests.remove(region.identifier) != nil, state != .unknown,
+                  region.identifier.hasPrefix(Self.placePrefix) else { return }
+            let id = String(region.identifier.dropFirst(Self.placePrefix.count))
+            let kind = state == .inside ? "inside" : "outside"
+            DiagnosticsLog.log("places: \(id.prefix(8)) is \(kind)")
+            self.onPlaceEvent?(id, kind, manager.location)
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        Task { @MainActor in
+            DiagnosticsLog.log("geofence \(region?.identifier ?? "?") failed: \(error.localizedDescription)")
         }
     }
 

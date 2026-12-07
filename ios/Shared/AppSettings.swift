@@ -14,6 +14,8 @@ enum SettingsKey {
     static let remindersEnabled = "remindersEnabled"
     static let contactsEnabled = "contactsEnabled"
     static let motionEnabled = "motionEnabled"
+    /// The owner's saved places (JSON), watched with geofences for place triggers.
+    static let savedPlaces = "savedPlaces"
 
     /// Everything the app stored in `UserDefaults.standard` before settings moved to the app group.
     static let migrated = [sharingEnabled, backgroundEnabled, notifyOnRequest, serverURL, authToken, deviceID]

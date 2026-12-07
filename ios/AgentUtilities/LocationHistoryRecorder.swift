@@ -2,12 +2,15 @@ import CoreLocation
 import Foundation
 import UIKit
 
-/// Records the location history the server keeps for agents (`get_location_history`).
+/// Records the location history the server keeps for agents (`get_location_history`), and sends the arrivals and
+/// departures at saved places that place triggers fire on.
 ///
-/// Points come from significant-change monitoring and visits come from visit monitoring, both of which wake the
-/// app in the background on their own; nothing here keeps the app running or raises the location pill. Each
-/// point or visit is sent while the app is awake for it anyway. Anything that can't be delivered (no network)
-/// waits in a small queue on disk and goes up with the next delivery, wake or connection.
+/// Points come from significant-change monitoring and from the moving geofence (a circle of about a minute's travel
+/// around the last point; leaving it wakes the app), visits from visit monitoring. All of them wake the app in the
+/// background on their own; nothing here keeps the app running or raises the location pill. While awake, the app
+/// takes one short precise fix (a few seconds of GPS, never in Low Power Mode). Each point, visit or place event
+/// is sent while the app is awake for it anyway. Anything that can't be delivered (no network) waits in a small
+/// queue on disk and goes up with the next delivery, wake or connection.
 @MainActor
 final class LocationHistoryRecorder {
     static let shared = LocationHistoryRecorder()
@@ -17,8 +20,13 @@ final class LocationHistoryRecorder {
     private var flushing = false
     /// About two months of points at a typical rate; the oldest go first if the phone is offline longer.
     private let maxQueued = 5_000
-    /// Significant-change fixes worse than this were taken from cell towers; a quick Wi-Fi fix replaces them.
-    private let refineAbove: CLLocationAccuracy = 200
+    /// Fixes less accurate than this get a short precise fix while the app is awake.
+    private let sharpenAbove: CLLocationAccuracy = 25
+    /// At most one precise fix this often (the moving geofence wakes the app about once a minute in a car).
+    private let sharpFixInterval: TimeInterval = 120
+    private var lastSharpFixAt: Date?
+    /// The latest point recorded, for the moving geofence's speed.
+    private var lastRecorded: CLLocation?
 
     private enum Key {
         static let lastEventAt = "historyLastEventAt"
@@ -43,6 +51,8 @@ final class LocationHistoryRecorder {
             "significantChanges": LocationService.shared.isMonitoringSignificantChanges,
             "visitsMonitoring": LocationService.shared.isMonitoringVisits,
             "pending": queue.count,
+            "placesMonitored": LocationService.shared.monitoredPlaceCount,
+            "leash": LocationService.shared.isLeashArmed,
         ]
         status["lastEventAt"] = defaults.string(forKey: Key.lastEventAt)
         status["lastUploadAt"] = defaults.string(forKey: Key.lastUploadAt)
@@ -52,24 +62,79 @@ final class LocationHistoryRecorder {
 
     // MARK: Recording
 
-    /// Significant-change fixes, oldest first.
-    func record(_ locations: [CLLocation]) async {
+    /// Fixes oldest first: from significant-change monitoring (`update`) or the moving geofence (`geofence`).
+    func record(_ locations: [CLLocation], source: String = "update") async {
         guard AppSettings.historyEnabled, AppSettings.isServerConfigured, locations.isEmpty == false else { return }
         let application = UIApplication.shared
         let task = application.beginBackgroundTask(withName: "LocationHistory")
         defer { if task != .invalid { application.endBackgroundTask(task) } }
 
         var fixes = locations
-        if let latest = fixes.last, latest.horizontalAccuracy > refineAbove, latest.timestamp.timeIntervalSinceNow > -120 {
-            if let better = await LocationService.shared.quickFix(timeout: 8), better.horizontalAccuracy < latest.horizontalAccuracy {
-                DiagnosticsLog.log("history: refined ±\(Int(latest.horizontalAccuracy))m → ±\(Int(better.horizontalAccuracy))m")
-                fixes[fixes.count - 1] = better
+        if let latest = fixes.last, latest.horizontalAccuracy > sharpenAbove, latest.timestamp.timeIntervalSinceNow > -120 {
+            if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                DiagnosticsLog.log("history: Low Power Mode, keeping ±\(Int(latest.horizontalAccuracy))m")
+            } else if let last = lastSharpFixAt, Date().timeIntervalSince(last) < sharpFixInterval {
+                // Took one moments ago; this point can do without.
             } else {
-                DiagnosticsLog.log("history: no better fix than ±\(Int(latest.horizontalAccuracy))m")
+                lastSharpFixAt = Date()
+                if let better = await LocationService.shared.sharpFix(timeout: 8), better.horizontalAccuracy < latest.horizontalAccuracy {
+                    DiagnosticsLog.log("history: sharpened ±\(Int(latest.horizontalAccuracy))m → ±\(Int(better.horizontalAccuracy))m")
+                    fixes[fixes.count - 1] = better
+                } else {
+                    DiagnosticsLog.log("history: no sharper fix than ±\(Int(latest.horizontalAccuracy))m")
+                }
             }
         }
+        if let latest = fixes.last {
+            LocationService.shared.moveLeash(to: latest, radius: leashRadius(for: latest))
+            lastRecorded = latest
+        }
         noteEvent()
-        await deliver(fixes.map { ["type": "location", "source": "update", "location": $0.agentPayload] })
+        await deliver(fixes.map { ["type": "location", "source": source, "location": $0.agentPayload] })
+    }
+
+    /// The moving geofence was left: record where the phone is now (iOS's own fix if it's fresh, else a precise one).
+    func leashExited(_ location: CLLocation?) async {
+        guard AppSettings.historyEnabled, AppSettings.isServerConfigured else { return }
+        if let location, location.horizontalAccuracy >= 0, location.timestamp.timeIntervalSinceNow > -60 {
+            await record([location], source: "geofence")
+            return
+        }
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask(withName: "LocationHistoryGeofence")
+        defer { if task != .invalid { application.endBackgroundTask(task) } }
+        lastSharpFixAt = Date()
+        if let fix = await LocationService.shared.sharpFix(timeout: 8) {
+            await record([fix], source: "geofence")
+        } else {
+            DiagnosticsLog.log("history: no fix after leaving the moving geofence; the next significant change re-arms it")
+        }
+    }
+
+    /// About a minute of travel at the current speed: ~150 m on foot, up to 1 km on a motorway.
+    private func leashRadius(for location: CLLocation) -> CLLocationDistance {
+        var speed = location.speed
+        if speed < 0, let previous = lastRecorded {
+            let seconds = location.timestamp.timeIntervalSince(previous.timestamp)
+            if seconds > 10 { speed = location.distance(from: previous) / seconds }
+        }
+        return speed > 0 ? min(max(speed * 60, 150), 1_000) : 200
+    }
+
+    /// Arriving at or leaving a saved place ("arrive"/"leave"), or which side of it the phone is on ("inside"/"outside").
+    /// Sent whether or not location history is on: place triggers need it.
+    func recordPlace(_ placeID: String, kind: String, location: CLLocation?) async {
+        guard AppSettings.isServerConfigured else { return }
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask(withName: "PlaceEvent")
+        defer { if task != .invalid { application.endBackgroundTask(task) } }
+        let name = PlacesStore.shared.places.first { $0.id == placeID }?.name ?? ""
+        noteEvent()
+        await deliver([["type": "place", "kind": kind, "place": ["id": placeID, "name": name], "timestamp": ISO8601DateFormatter().string(from: Date())]])
+        // A crossing is also a good moment for a history point.
+        if kind == "arrive" || kind == "leave", let location, location.horizontalAccuracy >= 0, location.timestamp.timeIntervalSinceNow > -60 {
+            await record([location], source: "geofence")
+        }
     }
 
     /// A visit as iOS reported it (`CLVisit` can't be created outside Core Location, so tests use this).
@@ -161,6 +226,7 @@ final class LocationHistoryRecorder {
         flushing = true
         defer { flushing = false }
         var saidHello = false
+        var retries = 0
         while queue.isEmpty == false {
             let batch = Array(queue.prefix(200))
             switch await DeviceAPI.postBatch(batch) {
@@ -186,6 +252,13 @@ final class LocationHistoryRecorder {
                 }
                 DiagnosticsLog.log("history: sent \(batch.count)\(rejected > 0 ? " (\(rejected) rejected)" : ""), \(queue.count) left")
             case .failed(let reason):
+                // Arrivals and departures fire triggers: worth two more tries while the app is still awake.
+                if retries < 2, batch.contains(where: { $0["type"] as? String == "place" }) {
+                    retries += 1
+                    DiagnosticsLog.log("history: upload failed (\(reason)), retrying a place event")
+                    try? await Task.sleep(for: .seconds(Double(3 * retries)))
+                    continue
+                }
                 AppSettings.defaults.set(reason, forKey: Key.lastError)
                 DiagnosticsLog.log("history: upload failed (\(reason)), \(queue.count) queued")
                 return

@@ -71,6 +71,9 @@ struct SettingsView: View {
     @StateObject private var permissions = FeaturePermissions()
     @ObservedObject private var location = LocationService.shared
     @ObservedObject private var connection = AgentConnection.shared
+    @ObservedObject private var places = PlacesStore.shared
+    @State private var editingPlace: SavedPlace?
+    @State private var addingPlace = false
     @State private var sendState: SendState = .idle
     @State private var deleteState: DeleteState = .idle
     @State private var confirmDelete = false
@@ -125,6 +128,40 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(sharingEnabled == false)
+                }
+
+                Section {
+                    ForEach(places.places) { place in
+                        Button {
+                            editingPlace = place
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(place.name)
+                                    .foregroundStyle(.primary)
+                                Text("\(Int(place.radius)) m radius")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .onDelete { places.remove(at: $0) }
+
+                    Button {
+                        addingPlace = true
+                    } label: {
+                        Label("Add Place", systemImage: "plus")
+                    }
+                    .disabled(places.places.count >= PlacesStore.maxPlaces)
+                } header: {
+                    Text("Places")
+                } footer: {
+                    Text(placesFooter)
+                }
+                .sheet(item: $editingPlace) { place in
+                    PlaceEditor(place: place)
+                }
+                .sheet(isPresented: $addingPlace) {
+                    PlaceEditor(place: nil)
                 }
 
                 Section {
@@ -302,6 +339,18 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var placesFooter: String {
+        let about = "Agents can be told when you arrive at or leave these places (\"when I get home, remind me to…\"), and location reminders can use them."
+        if places.places.isEmpty { return about }
+        if sharingEnabled == false || backgroundEnabled == false {
+            return about + " They're only watched while Update location in the background is on."
+        }
+        if location.authorization != .authorizedAlways {
+            return about + " They're only watched with Always location access."
+        }
+        return about
     }
 
     @ViewBuilder

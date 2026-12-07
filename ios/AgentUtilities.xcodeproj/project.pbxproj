@@ -14,6 +14,7 @@
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
+		77805FEBF62E6C9C5B21EBAF /* PlaceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */; };
 		7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39D70768C49EFB972E755 /* ContentView.swift */; };
 		8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */; };
@@ -21,6 +22,7 @@
 		A57BB7062005361C7F7D1162 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994550786D7F021F84EA0380 /* LocationService.swift */; };
 		B19A50B13BE2C38736805200 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
+		C7DD0D2B13A094CB12BAA812 /* PlacesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 607C6A2E47322A091C0188D8 /* PlacesStore.swift */; };
 		C94A2B57D368542C7E8AD711 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */; };
 		E1FE3A1522BDB716452D814A /* AgentMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1331D233D25B2897638EF23C /* AgentMessageView.swift */; };
@@ -62,6 +64,7 @@
 		3235468ED4AC307D489D954C /* NotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandExecutor.swift; sourceTree = "<group>"; };
 		47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		607C6A2E47322A091C0188D8 /* PlacesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesStore.swift; sourceTree = "<group>"; };
 		61DAD243F12931FC61D37C6B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUtilitiesApp.swift; sourceTree = "<group>"; };
 		7206A0A28DA5C1B59ED854AB /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
@@ -70,6 +73,7 @@
 		9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9F5D4CEC5DE00F2935A7FF45 /* AgentConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentConnection.swift; sourceTree = "<group>"; };
 		A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationHistoryRecorder.swift; sourceTree = "<group>"; };
+		A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceEditor.swift; sourceTree = "<group>"; };
 		BD9832BB230DCEA068EF3165 /* AgentUtilities.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AgentUtilities.entitlements; sourceTree = "<group>"; };
 		D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAPI.swift; sourceTree = "<group>"; };
 		D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLog.swift; sourceTree = "<group>"; };
@@ -112,6 +116,8 @@
 				A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */,
 				994550786D7F021F84EA0380 /* LocationService.swift */,
 				7206A0A28DA5C1B59ED854AB /* Notifier.swift */,
+				A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */,
+				607C6A2E47322A091C0188D8 /* PlacesStore.swift */,
 			);
 			path = AgentUtilities;
 			sourceTree = "<group>";
@@ -269,6 +275,8 @@
 				9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */,
 				AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */,
 				4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */,
+				77805FEBF62E6C9C5B21EBAF /* PlaceEditor.swift in Sources */,
+				C7DD0D2B13A094CB12BAA812 /* PlacesStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

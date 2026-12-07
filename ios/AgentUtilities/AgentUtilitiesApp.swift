@@ -43,11 +43,30 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // The app may be launched in the background by a significant location change or a push;
         // either way, bring the location session and the server connection back up.
         RequestClaims.prune()
+        #if DEBUG
+        PlacesStore.shared.applyLaunchArguments()
+        #endif
         LocationService.shared.applyMode()
         AgentConnection.shared.start()
         application.registerForRemoteNotifications()
         #if DEBUG
         // Simulators never report visits: -AUTestVisit records one (arrival, then departure) where the device is.
+        // Simulators can't monitor regions on iOS 27: -AUTestPlace "Home:leave,Home:arrive@150" replays geofence
+        // crossings (each after the previous, the number after @ being seconds to wait first).
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-AUTestPlace"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+            let steps = ProcessInfo.processInfo.arguments[index + 1].split(separator: ",").map(String.init)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                for step in steps {
+                    let parts = step.split(separator: "@").map(String.init)
+                    if parts.count > 1, let wait = Double(parts[1]) { try? await Task.sleep(for: .seconds(wait)) }
+                    let pieces = parts[0].split(separator: ":").map(String.init)
+                    guard pieces.count == 2, let place = PlacesStore.shared.places.first(where: { $0.name == pieces[0] }) else { continue }
+                    DiagnosticsLog.log("test place event: \(pieces[1]) \(place.name)")
+                    LocationService.shared.onPlaceEvent?(place.id, pieces[1], LocationService.shared.lastLocation)
+                }
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-AUTestVisit") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(4))

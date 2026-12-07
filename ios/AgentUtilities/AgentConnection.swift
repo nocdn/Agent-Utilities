@@ -57,6 +57,12 @@ final class AgentConnection: NSObject, ObservableObject {
         LocationService.shared.onVisit = { visit in
             Task { await LocationHistoryRecorder.shared.record(visit) }
         }
+        LocationService.shared.onPlaceEvent = { placeID, kind, location in
+            Task { await LocationHistoryRecorder.shared.recordPlace(placeID, kind: kind, location: location) }
+        }
+        LocationService.shared.onLeashExit = { location in
+            Task { await LocationHistoryRecorder.shared.leashExited(location) }
+        }
         LocationService.shared.onAuthorizationChange = { [weak self] in
             Task { await self?.sendStatus() }
         }
@@ -274,6 +280,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 "features": CommandExecutor.features(),
             ],
             "history": LocationHistoryRecorder.shared.status,
+            "places": PlacesStore.shared.places.map(\.dictionary),
         ]
         if let pushToken {
             message["push"] = ["token": pushToken, "environment": DeviceInfo.pushEnvironment]
