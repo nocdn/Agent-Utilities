@@ -52,7 +52,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         // Simulators never report visits: -AUTestVisit records one (arrival, then departure) where the device is.
         // Simulators can't monitor regions on iOS 27: -AUTestPlace "Home:leave,Home:arrive@150" replays geofence
-        // crossings (each after the previous, the number after @ being seconds to wait first).
+        // crossings at saved places or found locations (each after the previous, the number after @ being seconds
+        // to wait first).
         if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-AUTestPlace"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             let steps = ProcessInfo.processInfo.arguments[index + 1].split(separator: ",").map(String.init)
             Task { @MainActor in
@@ -61,7 +62,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     let parts = step.split(separator: "@").map(String.init)
                     if parts.count > 1, let wait = Double(parts[1]) { try? await Task.sleep(for: .seconds(wait)) }
                     let pieces = parts[0].split(separator: ":").map(String.init)
-                    guard pieces.count == 2, let place = PlacesStore.shared.places.first(where: { $0.name == pieces[0] }) else { continue }
+                    let store = PlacesStore.shared
+                    guard pieces.count == 2, let place = (store.places + store.found).first(where: { $0.name == pieces[0] }) else { continue }
                     DiagnosticsLog.log("test place event: \(pieces[1]) \(place.name)")
                     LocationService.shared.onPlaceEvent?(place.id, pieces[1], LocationService.shared.lastLocation)
                 }
@@ -96,6 +98,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
         let kind = userInfo["kind"] as? String
+        if kind == "watch" {
+            // An agent armed a place trigger at a found location: say hello to collect it and start watching.
+            DiagnosticsLog.log("remote notification wake watch")
+            Task {
+                await AgentConnection.shared.wake()
+                completionHandler(.newData)
+            }
+            return
+        }
         guard kind == "location_request" || kind == "command" else {
             completionHandler(.noData)
             return

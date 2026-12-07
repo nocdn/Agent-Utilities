@@ -82,6 +82,8 @@ final class LocationService: NSObject, ObservableObject {
     var isMonitoringSignificantChanges: Bool { isPassiveMonitoring }
     /// Saved places with a geofence registered with iOS.
     private(set) var monitoredPlaceCount = 0
+    /// Found locations (for agents' place triggers) with a geofence registered with iOS; reported in hello.
+    private(set) var watchingFoundIDs: [String] = []
     /// Regions whose current state was asked for; their next state report goes to `onPlaceEvent`.
     private var pendingStateRequests = Set<String>()
     private var leashArmedAt: Date?
@@ -209,7 +211,8 @@ final class LocationService: NSObject, ObservableObject {
         let available = allowed && CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
         var desired: [String: CLCircularRegion] = [:]
         if available {
-            for place in PlacesStore.shared.places.prefix(PlacesStore.maxPlaces) {
+            let store = PlacesStore.shared
+            for place in store.places.prefix(PlacesStore.maxPlaces) + store.found.prefix(PlacesStore.maxFound) {
                 let radius = min(max(place.radius, 100), manager.maximumRegionMonitoringDistance)
                 let region = CLCircularRegion(center: place.coordinate, radius: radius, identifier: Self.placePrefix + place.id)
                 region.notifyOnEntry = true
@@ -241,6 +244,7 @@ final class LocationService: NSObject, ObservableObject {
             manager.startMonitoring(for: region)
             DiagnosticsLog.log("places: watching \(region.identifier.dropFirst(Self.placePrefix.count).prefix(8)) (\(Int(region.radius)) m)")
         }
+        watchingFoundIDs = available ? PlacesStore.shared.found.prefix(PlacesStore.maxFound).map(\.id) : []
         let count = available ? min(PlacesStore.shared.places.count, PlacesStore.maxPlaces) : 0
         if count != monitoredPlaceCount || (count == 0 && PlacesStore.shared.places.isEmpty == false) {
             DiagnosticsLog.log("places: \(count) of \(PlacesStore.shared.places.count) watched (allowed=\(allowed), regions available=\(CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)))")
@@ -251,7 +255,7 @@ final class LocationService: NSObject, ObservableObject {
         // iOS didn't deliver (the app was force-quit, say). State reports never fire triggers.
         let defaults = AppSettings.defaults
         let lastCheck = defaults.object(forKey: Self.lastStateCheckKey) as? Date ?? .distantPast
-        if available, monitoredPlaceCount > 0, Date().timeIntervalSince(lastCheck) > 30 * 60 {
+        if available, monitoredPlaceCount + watchingFoundIDs.count > 0, Date().timeIntervalSince(lastCheck) > 30 * 60 {
             defaults.set(Date(), forKey: Self.lastStateCheckKey)
             for region in manager.monitoredRegions where region.identifier.hasPrefix(Self.placePrefix) && desired[region.identifier] == nil {
                 pendingStateRequests.insert(region.identifier)

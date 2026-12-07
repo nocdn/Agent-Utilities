@@ -130,7 +130,7 @@ final class LocationHistoryRecorder {
         let application = UIApplication.shared
         let task = application.beginBackgroundTask(withName: "PlaceEvent")
         defer { if task != .invalid { application.endBackgroundTask(task) } }
-        let name = PlacesStore.shared.places.first { $0.id == placeID }?.name ?? ""
+        let name = PlacesStore.shared.place(id: placeID)?.name ?? ""
         noteEvent()
         await deliver([["type": "place", "kind": kind, "place": ["id": placeID, "name": name], "timestamp": ISO8601DateFormatter().string(from: Date())]])
         // A crossing is also a good moment for a history point.

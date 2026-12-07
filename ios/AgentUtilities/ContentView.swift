@@ -346,8 +346,12 @@ struct SettingsView: View {
     }
 
     private var placesFooter: String {
-        let about = "Agents can be told when you arrive at or leave these places (\"when I get home, remind me to…\"), and location reminders can use them."
-        if places.places.isEmpty { return about }
+        var about = "Agents can be told when you arrive at or leave these places (\"when I get home, remind me to…\"), and location reminders can use them."
+        if places.found.isEmpty == false {
+            let names = places.found.map { $0.name.isEmpty ? "a place" : $0.name }.joined(separator: ", ")
+            about += " Also watching for your assistant: \(names)."
+        }
+        if places.places.isEmpty && places.found.isEmpty { return about }
         if sharingEnabled == false || backgroundEnabled == false {
             return about + " They're only watched while Update location in the background is on."
         }

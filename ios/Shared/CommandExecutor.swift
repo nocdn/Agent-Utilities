@@ -3,6 +3,7 @@ import CoreLocation
 import CoreMotion
 import EventKit
 import Foundation
+import MapKit
 import Network
 import UIKit
 import UserNotifications
@@ -30,12 +31,14 @@ enum CommandExecutor {
     static let commands: Set<String> = [
         "list_reminder_lists", "list_reminders", "get_reminder", "create_reminder", "create_reminders", "update_reminder",
         "complete_reminder", "delete_reminder", "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
+        "search_locations",
     ]
 
     /// Commands that only read data. They never leave a notification behind (their fallback push is passive
     /// and removed once answered); only changes get a receipt.
     static let readOnly: Set<String> = [
         "list_reminder_lists", "list_reminders", "get_reminder", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
+        "search_locations",
     ]
 
     /// Thread of the passive pushes for read-only commands.
@@ -67,6 +70,7 @@ enum CommandExecutor {
         case "get_motion_activity": return try await Motion.activity(params, interactive: interactive)
         case "get_steps": return try await Motion.steps(params, interactive: interactive)
         case "get_device_status": return await DeviceStatus.current()
+        case "search_locations": return try await LocationSearch.search(params)
         default: throw CommandError(code: "unknown_command", message: "This version of the app doesn't support \(command). Update Agent Utilities.")
         }
     }
@@ -124,6 +128,9 @@ enum CommandExecutor {
             return .init(title: "Steps shared", body: "An agent read your step count (\(result["steps"] as? Int ?? 0) steps).")
         case "get_device_status":
             return .init(title: "Status shared", body: "An agent checked your iPhone's battery and status.")
+        case "search_locations":
+            let query = (params["query"] as? String).map { "“\($0)”" } ?? "a place"
+            return .init(title: "Maps searched", body: "An agent looked up \(query) in Apple Maps (\(result["count"] as? Int ?? 0) found).")
         default:
             return .init(title: "Agent request", body: "An agent ran \(command).")
         }
@@ -1143,5 +1150,55 @@ enum Dates {
             dayText = parsed.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
         }
         return parsed.allDay ? dayText : "\(dayText) \(parsed.date.formatted(date: .omitted, time: .shortened))"
+    }
+}
+
+/// Looks places up in Apple Maps for find_location, so an agent can arm a place trigger somewhere the owner
+/// hasn't saved ("when I get to Chelmsford station"). Runs in the app or the notification extension.
+enum LocationSearch {
+    static func search(_ params: [String: Any]) async throws -> [String: Any] {
+        let query = (params["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.isEmpty == false else { throw CommandError.invalid("query is required, e.g. \"Chelmsford train station\".") }
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = [.pointOfInterest, .address]
+        if let latitude = (params["latitude"] as? NSNumber)?.doubleValue, let longitude = (params["longitude"] as? NSNumber)?.doubleValue {
+            // Where the user is: a hint that ranks nearby matches first, not a limit (a named town further away is still found).
+            let center = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+            if CLLocationCoordinate2DIsValid(center) {
+                request.region = MKCoordinateRegion(center: center, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
+            }
+        }
+        let response: MKLocalSearch.Response
+        do {
+            response = try await MKLocalSearch(request: request).start()
+        } catch let error as MKError where error.code == .placemarkNotFound {
+            return ["results": [], "count": 0]
+        } catch {
+            throw CommandError(code: "failed", message: "Apple Maps search failed: \(error.localizedDescription)")
+        }
+        let results: [[String: Any]] = response.mapItems.prefix(8).compactMap { item in
+            let coordinate = item.location.coordinate
+            guard CLLocationCoordinate2DIsValid(coordinate) else { return nil }
+            var result: [String: Any] = [
+                "name": item.name ?? item.address?.shortAddress ?? query,
+                "latitude": coordinate.latitude,
+                "longitude": coordinate.longitude,
+            ]
+            if let address = item.address?.fullAddress ?? item.address?.shortAddress {
+                result["address"] = address.components(separatedBy: .newlines).filter { $0.isEmpty == false }.joined(separator: ", ")
+            }
+            if let category = item.pointOfInterestCategory { result["category"] = describe(category) }
+            return result
+        }
+        DiagnosticsLog.log("maps search: \(results.count) result(s)")
+        return ["results": results, "count": results.count]
+    }
+
+    /// "MKPOICategoryPublicTransport" → "Public transport".
+    private static func describe(_ category: MKPointOfInterestCategory) -> String {
+        let name = category.rawValue.replacingOccurrences(of: "MKPOICategory", with: "")
+        let words = name.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+        return words.prefix(1).uppercased() + words.dropFirst().lowercased()
     }
 }

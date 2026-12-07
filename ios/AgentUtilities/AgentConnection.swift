@@ -40,6 +40,8 @@ final class AgentConnection: NSObject, ObservableObject {
     private var configurationTask: Task<Void, Never>?
     private var inFlight = Set<String>()
     private var completed = Set<String>()
+    /// When the server last answered a hello; checkIn() says hello again once this is old.
+    private var lastWelcomeAt: Date?
     private var connectedAt: Date?
     private var lastUpdateSentAt: Date?
     private var lastUpdateLocation: CLLocation?
@@ -61,7 +63,11 @@ final class AgentConnection: NSObject, ObservableObject {
             Task { await LocationHistoryRecorder.shared.recordPlace(placeID, kind: kind, location: location) }
         }
         LocationService.shared.onLeashExit = { location in
-            Task { await LocationHistoryRecorder.shared.leashExited(location) }
+            Task {
+                await LocationHistoryRecorder.shared.leashExited(location)
+                // The owner is on the move: pick up any location an agent wants watched before they get there.
+                await AgentConnection.shared.checkIn()
+            }
         }
         LocationService.shared.onAuthorizationChange = { [weak self] in
             Task { await self?.sendStatus() }
@@ -105,6 +111,17 @@ final class AgentConnection: NSObject, ObservableObject {
         await answerPendingRequests()
         await LocationHistoryRecorder.shared.flush()
         await CommandExecutor.clearReadNotifications()
+    }
+
+    /// Says hello if the server hasn't heard from the app for a while, which also collects the locations agents
+    /// want watched. Runs on background wakes (the moving geofence), where nothing else talks to the server.
+    func checkIn() async {
+        guard AppSettings.isServerConfigured else { return }
+        if let lastWelcomeAt, Date().timeIntervalSince(lastWelcomeAt) < 5 * 60 { return }
+        let application = UIApplication.shared
+        let task = application.beginBackgroundTask(withName: "CheckIn")
+        defer { if task != .invalid { application.endBackgroundTask(task) } }
+        await sendStatus()
     }
 
     func updatePushToken(_ token: String) {
@@ -223,9 +240,13 @@ final class AgentConnection: NSObject, ObservableObject {
         case "location_request", "command":
             Task { await handleRequest(message) }
         case "welcome":
+            lastWelcomeAt = Date()
+            if let watch = message["watch"] as? [[String: Any]] { PlacesStore.shared.setFound(watch) }
             for request in message["pending"] as? [[String: Any]] ?? [] {
                 Task { await handleRequest(request) }
             }
+        case "watch":
+            if let watch = message["watch"] as? [[String: Any]] { PlacesStore.shared.setFound(watch) }
         case "ping":
             Task { await send(["type": "pong"]) }
         default:
@@ -248,6 +269,13 @@ final class AgentConnection: NSObject, ObservableObject {
             } catch {
                 logger.error("WebSocket send failed: \(error.localizedDescription, privacy: .public)")
             }
+        }
+
+        // Over HTTP, the server answers a hello with the welcome (pending requests, locations to watch).
+        if message["type"] as? String == "hello" {
+            guard let reply = await DeviceAPI.postReply(message) else { return false }
+            handle(reply)
+            return true
         }
 
         // Results are retried: losing one means the agent times out although the work was done.
@@ -281,6 +309,7 @@ final class AgentConnection: NSObject, ObservableObject {
             ],
             "history": LocationHistoryRecorder.shared.status,
             "places": PlacesStore.shared.places.map(\.dictionary),
+            "watching": LocationService.shared.watchingFoundIDs,
         ]
         if let pushToken {
             message["push"] = ["token": pushToken, "environment": DeviceInfo.pushEnvironment]

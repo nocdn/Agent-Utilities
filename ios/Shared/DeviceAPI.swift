@@ -27,6 +27,26 @@ enum DeviceAPI {
         return false
     }
 
+    /// Posts one device message and returns the server's JSON answer (the welcome, for a hello).
+    static func postReply(_ message: [String: Any]) async -> [String: Any]? {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false else { return nil }
+        var payload = message
+        payload["deviceId"] = AppSettings.deviceID
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        var request = URLRequest(url: base.appending(path: "api/device/messages"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else {
+            DiagnosticsLog.log("HTTP send failed: \(message["type"] as? String ?? "?")")
+            return nil
+        }
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
     enum BatchResult {
         /// The server took the batch; `rejected` items were invalid and won't be retried.
         case delivered(rejected: Int)

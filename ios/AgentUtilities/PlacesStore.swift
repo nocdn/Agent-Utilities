@@ -22,11 +22,15 @@ struct SavedPlace: Codable, Identifiable, Equatable {
 @MainActor
 final class PlacesStore: ObservableObject {
     static let shared = PlacesStore()
-    /// iOS allows an app 20 geofences; one is the moving geofence and a few stay spare.
-    static let maxPlaces = 15
+    /// iOS allows an app 20 geofences: the saved places, the moving geofence, and the found locations.
+    static let maxPlaces = 14
+    static let maxFound = 5
     static let radii: [Double] = [100, 150, 250, 500]
 
     @Published private(set) var places: [SavedPlace]
+    /// Locations agents looked up (find_location) and armed a place trigger at, e.g. a station. The server owns
+    /// the list and sends it in every welcome; the phone watches each until no trigger needs it.
+    @Published private(set) var found: [SavedPlace]
 
     private init() {
         if let data = AppSettings.defaults.data(forKey: SettingsKey.savedPlaces),
@@ -35,6 +39,37 @@ final class PlacesStore: ObservableObject {
         } else {
             places = []
         }
+        if let data = AppSettings.defaults.data(forKey: SettingsKey.foundPlaces),
+           let saved = try? JSONDecoder().decode([SavedPlace].self, from: data) {
+            found = saved
+        } else {
+            found = []
+        }
+    }
+
+    /// The found locations the server says to watch. Only a change touches the geofences.
+    func setFound(_ raw: [[String: Any]]) {
+        let list = raw.prefix(Self.maxFound).compactMap { item -> SavedPlace? in
+            guard let id = item["id"] as? String, id.isEmpty == false,
+                  let latitude = (item["latitude"] as? NSNumber)?.doubleValue,
+                  let longitude = (item["longitude"] as? NSNumber)?.doubleValue,
+                  CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: latitude, longitude: longitude)) else { return nil }
+            let radius = (item["radius"] as? NSNumber)?.doubleValue ?? 200
+            return SavedPlace(id: id, name: item["name"] as? String ?? "", latitude: latitude, longitude: longitude, radius: radius)
+        }
+        guard list != found else { return }
+        found = list
+        if let data = try? JSONEncoder().encode(list) {
+            AppSettings.defaults.set(data, forKey: SettingsKey.foundPlaces)
+        }
+        DiagnosticsLog.log("places: \(list.count) found location(s) to watch for agents")
+        LocationService.shared.applyMode()
+        Task { await AgentConnection.shared.sendStatus() }
+    }
+
+    /// A saved place or a found location, by id.
+    func place(id: String) -> SavedPlace? {
+        places.first { $0.id == id } ?? found.first { $0.id == id }
     }
 
     func save(_ place: SavedPlace) {
