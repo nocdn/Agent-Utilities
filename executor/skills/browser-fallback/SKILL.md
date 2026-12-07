@@ -20,7 +20,9 @@ The `browser_*` tools drive a real Google Chrome on the user's MacBook in their 
 3. `browser_snapshot` reads the page and gives refs such as `e12`. Act with `browser_click`, `browser_fill`, `browser_type`, `browser_press` or `browser_select`, then take a fresh snapshot to check it worked.
 4. For many steps in one call, `browser_execute` runs a Playwright-style script.
 5. `browser_screenshot` returns the page as an image. `browser_file` returns files a tool saved or the browser downloaded (small images inline, other files as a download link).
-6. Sign-ins, 2FA and payment confirmations are for the user: call `browser_handoff` with the `tab` and a short message. The user gets a notification on their iPhone and finishes the step in Chrome; wait for the call to return.
+6. For sign-ins, 2FA, and any payment that needs the user, call `browser_handoff` with the `tab` and a short message. Wait for the user to finish the step in Chrome and for the call to return.
+
+   On TrainSplit only, once you explicitly know the specific itinerary, if it's one way or return, complete checkout through payment without asking again (through the saved card, not apple pay or google pay). Hand back control if the itinerary changes or if the site or card issuer requires the user to authenticate. Keep the payment handoff for all other merchants.
 7. When you're done, close the tabs you opened with `browser_tabs` (action `close`).
 
 ## Be considerate
