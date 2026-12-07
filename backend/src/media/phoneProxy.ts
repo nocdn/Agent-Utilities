@@ -23,6 +23,7 @@ export class PhoneProxy {
     const server = createServer(socket => this.accept(socket));
     server.on("error", err => console.error("[media] iPhone proxy listener:", err.message));
     server.listen(path);
+    server.unref();
   }
 
   connect(phone: Phone) {
