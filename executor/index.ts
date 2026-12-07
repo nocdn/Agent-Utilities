@@ -18,11 +18,13 @@ import { always } from "apps/operations/approval"
 /** Shown to agents beside this app's tools. */
 const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
-  "location and location history, saved places with arrival/departure triggers, Reminders, contacts, " +
+  "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
   "notifications, steps, motion, device status) and their MacBook at home (Apple " +
   "Notes, Messages, and a real Chrome browser through the browser_* tools). Place triggers: to act when the " +
-  "user arrives at or leaves a saved place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
-  "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. Browser fallback: for web " +
+  "user arrives at or leaves a place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
+  "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. For somewhere that isn't a " +
+  "saved place (\"when I get to Chelmsford station\"), look it up with find_location first, and if more than one result " +
+  "could be what the user means, ask them to choose before creating the trigger. Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +
   "clear, \"access denied\", 403/429, a rate limit, a region block or a login wall), switch to the " +
   "browser_* tools: they drive a real Chrome on the user's MacBook in their home, on a home internet " +
@@ -44,7 +46,8 @@ const server = defineProvider({
 /** Raised when a place trigger (create_place_trigger) fires. */
 const triggerFired = event({
   description:
-    "A place trigger fired: the user arrived at or left one of their saved places (Home, Work…). Create the trigger " +
+    "A place trigger fired: the user arrived at or left one of their saved places (Home, Work…) or a location found with " +
+    "find_location. Create the trigger " +
     "with create_place_trigger first, then subscribe with the filter trigger = its id so only that trigger wakes you. " +
     "data: trigger_id, place, kind (arrive or leave), occurred_at (the user's local time), note (what you said you'd " +
     "do), repeat, test (true for test_place_trigger), summary.",
