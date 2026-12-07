@@ -85,7 +85,9 @@ final class LocationHistoryRecorder {
                 }
             }
         }
-        if let latest = fixes.last {
+        // Only a fresh fix moves the geofence: on relaunch iOS first hands over its cached location, which can be
+        // hours old and somewhere else.
+        if let latest = fixes.last, latest.timestamp.timeIntervalSinceNow > -120 {
             LocationService.shared.moveLeash(to: latest, radius: leashRadius(for: latest))
             lastRecorded = latest
         }
