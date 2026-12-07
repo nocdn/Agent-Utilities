@@ -173,17 +173,19 @@ export function buildTimeline(input: {
   const covered = (t: number) => stays.some((s) => t >= s.start - 60_000 && t <= (s.end ?? end) + 60_000);
 
   // 2. Stays inferred from points: significant-change updates stop while the phone stays put, so a long gap
-  // after a point means the user stayed near it.
+  // after a point means the user stayed near it. Later fixes close by (GPS jitter, an agent's request) don't end
+  // the stay; the first one far away does.
   const series = [...(input.before ? [input.before] : []), ...points];
   for (let i = 0; i < series.length; i++) {
     const point = series[i]!;
-    const next = series[i + 1];
-    const gapEnd = next ? next.t : end;
-    if (gapEnd - point.t < STAY_GAP_MS) continue;
+    let j = i + 1;
+    while (j < series.length && distanceMeters(asCoordinate(series[j]!), asCoordinate(point)) <= Math.max(LEFT_PLACE_METERS, (series[j]!.accuracy ?? 0) * 1.5)) j++;
+    const stayEnd = j < series.length ? series[j]!.t : null;
+    if ((stayEnd ?? end) - point.t < STAY_GAP_MS) continue;
     const start = Math.max(point.t, from);
-    const stayEnd = next ? next.t : null;
     if (covered(start + 60_000) || (stayEnd !== null && covered(stayEnd - 60_000))) continue;
     if ((stayEnd ?? end) - start < MIN_STAY_MS) continue;
+    i = j - 1;
     stays.push({
       kind: "stay",
       start,
@@ -215,7 +217,8 @@ export function buildTimeline(input: {
     if (inside.length === 0 && !(previous && next)) return;
     let distance = 0;
     for (let i = 1; i < path.length; i++) distance += distanceMeters(path[i - 1]!, path[i]!);
-    if (inside.length === 0 && distance < LEFT_PLACE_METERS) return;
+    // Less than this without a stay at each end is jitter around a place, not a journey.
+    if (distance < LEFT_PLACE_METERS && !(previous && next)) return;
     const start = previous ? moveStart : (inside[0]?.t ?? moveStart);
     const stop = next ? moveEnd : (inside.at(-1)?.t ?? moveEnd);
     if (stop <= start && inside.length < 2) return;

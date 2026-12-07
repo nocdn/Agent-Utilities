@@ -122,6 +122,25 @@ test("a long gap between points becomes an inferred stay, and an open visit stay
   expect(stays.at(-1)).toMatchObject({ name: "Home", end: null });
 });
 
+test("fixes near a place after a long gap keep the stay going instead of making a journey", () => {
+  const day = Date.UTC(2026, 11, 7);
+  const now = day + 10.5 * HOUR;
+  const near = { lat: HOME.lat + 0.0012, lon: HOME.lon }; // about 130 m away
+  const timeline = buildTimeline({
+    from: now - 24 * HOUR,
+    to: now,
+    now,
+    before: { t: day - 5 * HOUR, ...HOME, source: "update", received: 0, accuracy: 17 },
+    points: [
+      { t: day + 10.2 * HOUR, ...near, source: "update", received: 0, accuracy: 18 },
+      { t: day + 10.21 * HOUR, ...near, source: "request", received: 0, accuracy: 18 },
+    ],
+    visits: [],
+  });
+  expect(timeline).toHaveLength(1);
+  expect(timeline[0]).toMatchObject({ kind: "stay", source: "points", start: day - 5 * HOUR, end: null });
+});
+
 function config(dataDir: string): Config {
   return {
     port: 0, host: "127.0.0.1", dataDir, authToken: "t", authTokenSource: "env", apns: null,

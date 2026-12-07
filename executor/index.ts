@@ -4,8 +4,9 @@ import { always } from "apps/operations/approval"
 
 /** Shown to agents beside this app's tools. */
 const DESCRIPTION =
-  "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (location, " +
-  "Reminders, contacts, notifications, steps, motion, device status) and their MacBook at home (Apple " +
+  "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
+  "location and location history, Reminders, contacts, notifications, steps, motion, device status) and " +
+  "their MacBook at home (Apple " +
   "Notes, Messages, and a real Chrome browser through the browser_* tools). Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +
   "clear, \"access denied\", 403/429, a rate limit, a region block or a login wall), switch to the " +
