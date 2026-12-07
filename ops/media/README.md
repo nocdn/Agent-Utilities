@@ -10,6 +10,8 @@ Install the Compose overlay from the repository alongside the main Compose file:
 docker compose -f docker-compose.yml -f compose.media.yml up -d --build
 ```
 
+To make plain Docker Compose commands use both files on this host, set `COMPOSE_FILE=docker-compose.yml:compose.media.yml` in the deployment’s `.env`.
+
 The build checks the latest stable yt-dlp release and includes FFmpeg and Deno. Rebuild with the same command to pick up extractor updates. For HTTPS links, put the existing backend behind an HTTPS reverse proxy that forwards the Host and scheme and allows WebSockets.
 
 For the Air route, reserve a dedicated SSH account and give it only the Air's public key in authorized_keys, prefixed with `restrict,port-forwarding`. The account needs no shell access. Put the following options in an sshd include and reload sshd after validating the configuration with `sshd -t`.
@@ -45,7 +47,7 @@ The Air proxy binds to localhost, resolves destinations itself, and connects onl
 
 ## iPhone
 
-When both routes are down, the server sends a notification to the paired iPhone. Tap it to let that job use the phone's connection. The iPhone can also volunteer for queued jobs while Agent Utilities is open through **Settings → Allow this iPhone as a download proxy**. Keep the app in the foreground until the transfer completes. The fallback can use cellular data.
+When both routes are down, the server sends a **Proxy download waiting** notification to the paired iPhone. Tap it to let that job use the phone's connection. The iPhone can also volunteer for queued jobs while Agent Utilities is open through **Settings → Allow this iPhone as a download proxy**. Keep the app in the foreground until the transfer completes. The fallback can use cellular data.
 
 ## Agent workflow
 

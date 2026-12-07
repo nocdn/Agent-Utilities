@@ -220,10 +220,9 @@ if (media && phoneProxy) {
     notifying = true;
     try {
       const result = await hub.sendNotification(phone, {
-        title: "Download waiting",
+        title: "Proxy download waiting",
         subtitle: "Tap to start using this iPhone’s connection",
         body: "",
-        sender: "Download waiting",
         thread: "media-proxy",
         mediaJobId: id,
       });
