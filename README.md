@@ -33,12 +33,15 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 | `get_current_location` | Fresh fix from the phone: latitude, longitude, accuracy, altitude, speed, address, city, country, and Apple Maps and Google Maps links. Options: `device`, `max_age_seconds` (accept a recent stored fix), `timeout_seconds` (5–120, default 30). Falls back to the last known location, with its age, if the phone can't be reached. |
 | `get_last_known_location` | The most recent stored fix without contacting the phone. Kept fresh by significant-change updates while *Update location in the background* is on. |
 | `get_location_history` | Where the user has been, read from the server (never wakes the phone): a timeline of **stays** (place name and address when known, arrival, departure, duration, whether it's ongoing) and **moves** between them (distance, duration, average speed, likely mode), the **top places** by time spent, the last known location and the recording status. Ranges: `range` (`last_hour`, `last_3_hours`, `last_6_hours`, `last_12_hours`, `last_24_hours` (default), `today`, `yesterday`, `last_7_days`, `last_30_days`; days follow the phone's time zone), or `hours`/`days` back from now, or `start`/`end` (ISO 8601, local time without an offset, or a bare date). `include_points` adds the raw points (thinned to `max_points`, default 300). Times come back in the phone's time zone with their offset. |
+| `list_places` | The places the owner saved in the app (Home, Work…): whether they're there now (from the phone's geofences, without waking it), since when, when they last arrived and left, and the active place triggers. |
+| `create_place_trigger` | Wakes an agent when the owner arrives at (`on: arrive`) or leaves (`on: leave`) a saved place, e.g. "when I get home, remind me to take out the trash". Takes `place`, `on`, an optional `note` (sent back in the event), `repeat` (default: once) and `expires_in_days`. Returns the trigger id and the event to subscribe to (see [Place triggers](#place-triggers)). |
+| `cancel_place_trigger` / `test_place_trigger` | Stops a trigger, or sends a test event for it right away (marked `test: true`; the trigger stays armed) so an agent can check its subscription. |
 | `list_devices` | Registered devices: connection state, push availability, time zone, location permission and accuracy, battery level, and each feature's on/off state and permission (on a Mac: Full Disk Access, Notes automation, Contacts, open at login, setup and each switch). |
 | `send_notification` | Shows a notification on the phone: `title`, `body` (about four lines in the banner), optional `subtitle`, `interruption_level` (`passive`, `active`, `time_sensitive`), `sound`, `url` (shown as a link) and `thread`. It is a communication notification: a pastel purple bell avatar with the app icon as a badge (only agent messages look like this; request prompts and receipts use the normal app icon). Works with the app closed. Tapping it opens the app with the full message in a sheet. |
 | `list_reminder_lists` | Reminder lists with colour, account, number of open reminders and which one is the default. |
 | `list_reminders` | Reminders filtered by `list`, `status` (`incomplete`, `completed`, `all`), `due_before`/`due_after`, text `query` and `limit`; soonest due first. |
 | `get_reminder` | One reminder with every field. |
-| `create_reminder` | Title plus optional `notes`, `list`, `due` (`YYYY-MM-DD` all-day or ISO date-time), `notify`, `priority`, `url`, `alarms` (absolute or minutes before), `location_alarm` (arriving at or leaving a place) and `recurrence` (daily/weekly/monthly/yearly, interval, weekdays, end date or count). |
+| `create_reminder` | Title plus optional `notes`, `list`, `due` (`YYYY-MM-DD` all-day or ISO date-time), `notify`, `priority`, `url`, `alarms` (absolute or minutes before), `location_alarm` (arriving at or leaving a place: a saved place's name or coordinates) and `recurrence` (daily/weekly/monthly/yearly, interval, weekdays, end date or count). |
 | `create_reminders` | Up to 100 reminders in one call, validated first and saved together. |
 | `update_reminder` | Changes any of the fields above, renames, moves between lists, completes or reopens. Alerts follow a changed due time. |
 | `complete_reminder` / `delete_reminder` | Ticks off or deletes a reminder. |
@@ -60,10 +63,13 @@ None of these features use location services, so none of them can turn on the lo
 
 With **Update location in the background** and **Location history** on, the iPhone records where you go and the server keeps it for `get_location_history`.
 
-**Collecting it (on the phone).** Only iOS's two lowest-power location services are used, the same approach as Life360-style apps with Always access:
+**Collecting it (on the phone).** Only iOS's low-power location services are used, the same approach as Life360-style apps with Always access:
 
-- **Significant-change monitoring** delivers a fix about every 500 m of movement, at most every few minutes, and nothing while you stay put. It is mostly cell-tower and Wi-Fi based and relaunches the app in the background, even after iOS terminated it. When a fix is only cell-tower accurate (worse than ±200 m), the app asks once for a ±100 m fix (Wi-Fi positioning, no GPS) for at most 8 s.
+- **Significant-change monitoring** delivers a fix about every 500 m of movement, at most every few minutes, and nothing while you stay put. It is mostly cell-tower and Wi-Fi based and relaunches the app in the background, even after iOS terminated it.
+- **A moving geofence** (region monitoring) is kept around the last point, sized to about a minute of travel at the current speed (150 m on foot, up to 1 km on a motorway). Leaving it wakes the app for the next point and the geofence moves there. That gives a point every few hundred metres instead of every 500 m or more, and still nothing while you stay put.
 - **Visit monitoring** reports arriving at a place and leaving it, with times and a coordinate averaged over the stay. Each place is named once with Apple Maps reverse geocoding (for example *Tesco Express* or a street address).
+
+While the app is awake for one of these, it takes one short precise fix (±10 m, at most 8 s of GPS, at most once every 2 minutes) if the fix it was given is worse than ±25 m. It skips that in Low Power Mode.
 
 There is no continuous GPS, no `CLBackgroundActivitySession` and `showsBackgroundLocationIndicator` stays off, so the Dynamic Island never shows the blue background-location pill. iOS's small status-bar arrow does show while monitoring is on, as for any app with Always access that uses these services.
 
@@ -74,6 +80,18 @@ There is no continuous GPS, no `CLBackgroundActivitySession` and `showsBackgroun
 **Building the timeline.** Visits become stays. An open visit (iOS hasn't reported leaving yet) ends at the next visit or the first point more than 300 m away; otherwise it's ongoing. A gap of 45 minutes or more between two points becomes an inferred stay near the first one, since significant-change updates stop while you stay put. The points between stays become moves: straight-line distance, so real routes are longer.
 
 **Checking on it.** The server logs every stored point and visit, every query and every prune under `[history]` (accuracy, source and times only, never coordinates or place names): `docker compose logs agent-utilities | grep history`. The phone logs refinements, visits, uploads and queue sizes to its diagnostics log (lines starting `history:`), and reports in each `hello` whether significant-change and visit monitoring are registered, how many items are queued, and the last event, upload and error. `list_devices` (`location_history`) and `get_location_history` (`recording`) show that report.
+
+## Place triggers
+
+Agents can be woken when the owner arrives at or leaves a saved place: "when I get home, remind me to take out the trash".
+
+1. **Places** are saved in the app (Settings → Places: a name, the current location or an address, and a radius). The phone keeps a geofence on each (classic region monitoring, which relaunches the app; up to 15 places) and reports every crossing to the server as a `place` message, through the same queue as the history. Now and then it also reports which side of each place it's on, so the server's view recovers from a crossing iOS didn't deliver. This needs *Update location in the background* and Always access, but not *Location history*.
+2. **A trigger** is armed by an agent with `create_place_trigger` (place, arrive or leave, a note, once or every time). The server keeps triggers in `triggers.sqlite` in `DATA_DIR`. Only armed triggers send anything: arriving home with nothing armed wakes nobody.
+3. **When it happens**, the server sends a signed event (`POST EVENTS_WEBHOOK_URL`, HMAC-SHA256 of the body in `x-agent-utilities-signature: sha256=<hex>`). In the Executor app the webhook raises it as the MCP event `agent-utilities.trigger.fired`, filtered by `trigger` (the id), `place` and `kind`, and Executor delivers it to subscribed agents (ChatGPT dots and Work chats subscribe to it). The event carries the place, the local time, the agent's note and `test`.
+
+Leaving only counts after 2 minutes outside, and an arrival within those 2 minutes is treated as GPS drift and ignored. Events that reach the server more than 12 hours late (the phone was offline) don't fire anything. Deliveries are retried for 6 hours with the same event id (Executor delivers an id once). If they still fail, or the webhook rejects them (a wrong secret, say), the owner gets a notification with the trigger's note instead, so the reminder isn't lost. The server logs all of this under `[places]`, with ids only, never place names or notes.
+
+For a reminder that needs no agent, `create_reminder` with `location_alarm.place` is simpler: Apple Reminders shows it by itself, offline too.
 
 ## Running the backend
 
@@ -110,6 +128,8 @@ bun run dev    # watches for changes; listens on :8787
 | `REQUEST_TIMEOUT_SECONDS` | `30` | Default wait for `get_current_location`. |
 | `USER_RESPONSE_SECONDS` | `30` | Minimum time to keep waiting once the owner is asked to tap a notification (10–110). |
 | `LOCATION_HISTORY_DAYS` | `365` | How long location history is kept; `0` keeps it forever. Older points and visits are pruned every 6 hours. |
+| `EVENTS_WEBHOOK_URL` / `EVENTS_WEBHOOK_SECRET` | none | Where fired place triggers are sent (the Executor app's webhook Callback URL) and its Signing secret. Without them, `create_place_trigger` is unavailable. |
+| `EVENTS_NAME` | `agent-utilities.trigger.fired` | The event name agents are told to subscribe to (Executor shows it as `<app slug>.trigger.fired`). |
 
 Put the server behind HTTPS (for example a reverse proxy or Tailscale) when hosting it publicly. The app accepts plain `http://` too, so a LAN address works for development.
 
@@ -137,8 +157,9 @@ curl -s https://your-host/mcp -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content
 
 - a description beside the tools, telling agents to prefer their own built-in browser and switch to the `browser_*` tools when a website blocks it, since those drive a real Chrome on a home connection
 - the `browser-fallback` skill ([`SKILL.md`](executor/skills/browser-fallback/SKILL.md)), which explains how
+- the `trigger.fired` event and the `triggerEvents` webhook that raises it (see [Place triggers](#place-triggers)). It needs the *Agent Utilities server* account linked for everyone (paste the server's token) and the webhook set up once on the app's **Webhooks** tab: **Complete setup**, then copy the **Callback URL** and **Signing secret** into the server's `EVENTS_WEBHOOK_URL` and `EVENTS_WEBHOOK_SECRET`
 
-The copy here has `YOUR_AUTH_TOKEN` in place of the token. To change the live app, install Executor's CLI (`npm i -g executor@beta`), sign in with `executor apps login`, and find the app's id with `executor apps list`. Then:
+The copy here has `YOUR_AUTH_TOKEN` and `your-host` in place of the token and the server's host. To change the live app, install Executor's CLI (`npm i -g executor@beta`), sign in with `executor apps login`, and find the app's id with `executor apps list`. Then:
 
 ```sh
 executor apps source --app <app id> --out /tmp/agent-utilities-app   # the live source, with the real URL
@@ -164,8 +185,9 @@ In the app, open **Settings** and:
 3. Under **Agent Access**, allow Reminders, Contacts and Motion & Fitness (each can be switched off), and make sure notifications are allowed.
 4. Optionally turn on **Update location in the background** so `get_last_known_location` stays fresh between requests. It uses significant-change monitoring, so iOS shows the location arrow while it's on. Live requests work either way through push wake-ups.
 5. With background updates on, **Location history** (on by default) also records the places you visit for `get_location_history`. **Delete Location History** removes what the server has stored.
+6. Under **Places**, add the places agents can use for triggers and location reminders (Home, Work…).
 
-You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`. `-AUSet sharingEnabled=1,backgroundUpdatesEnabled=1,locationHistoryEnabled=1` sets the location switches, and Debug builds take `-AUTestVisit` to record a visit where the device is (useful in the simulator, which never reports visits, with `xcrun simctl privacy <udid> grant location-always bartoszbak.org.agent-utilities` and `xcrun simctl location <udid> start …` to drive a route).
+You can also configure the app from a link: `agent-utilities://configure?server=https://your-host&token=…`. For development, launch arguments work too: `xcrun devicectl device process launch --device <udid> bartoszbak.org.agent-utilities -- -AUServerURL http://<mac-ip>:8787 -AUAuthToken <token>`. `-AUSet sharingEnabled=1,backgroundUpdatesEnabled=1,locationHistoryEnabled=1` sets the location switches, Debug builds take `-AUPlaces "Home=51.5007,-0.1246,150;Work=…"` to seed saved places, `-AUTestPlace "Home:leave,Work:arrive@150"` to replay geofence crossings (iOS 27 simulators can't monitor regions; `@` waits that many seconds first), and `-AUTestVisit` to record a visit where the device is (useful in the simulator, which never reports visits, with `xcrun simctl privacy <udid> grant location-always bartoszbak.org.agent-utilities` and `xcrun simctl location <udid> start …` to drive a route).
 
 **Diagnostics:** the app and its extension log connections, wake-ups and requests to `Library/Logs/agent-utilities.log` in the app group container (extension lines start with `[nse]`). Export it from Settings → Diagnostics, or pull it from a connected device:
 
@@ -179,7 +201,7 @@ xcrun devicectl device copy from --device <udid> --domain-type appGroupDataConta
 
 The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no socket, for example during a push wake, it sends the same messages to `POST /api/device/messages`.
 
-- App → server: `hello` (device info and time zone, permissions and per-feature state including `historyEnabled`, battery, push token, and `history`: `{significantChanges, visitsMonitoring, pending, lastEventAt, lastUploadAt, lastError}`), `location` (optionally with `requestId`), `visit` (`{latitude, longitude, horizontalAccuracy, arrival?, departure?, name?, address?}`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
+- App → server: `hello` (device info and time zone, permissions and per-feature state including `historyEnabled`, battery, push token, and `history`: `{significantChanges, visitsMonitoring, placesMonitored, leash, pending, lastEventAt, lastUploadAt, lastError}`, `places`: `[{id, name, latitude, longitude, radius}]`), `location` (optionally with `requestId`), `visit` (`{latitude, longitude, horizontalAccuracy, arrival?, departure?, name?, address?}`), `place` (`{kind: arrive|leave|inside|outside, place: {id, name}, timestamp}`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
 - Server → app: `welcome` (with any pending requests), `location_request`, `command` (`command`, `params`).
 - A Mac's `hello` can also declare `toolsets`: `[{prefix, source, version, instructions, tools: [{name, description, inputSchema, outputSchema?}]}]`. The server lists each tool as `prefix + name` with an added `device` property, adds the toolset's instructions (tool names in backticks get the prefix) to the MCP instructions, and routes calls to a device whose `capabilities` include the prefixed name. Results pass through as MCP content, images included. A hello without the field keeps the previous toolsets; an empty list removes them.
 - `POST /device/files?name=…` (device token, raw body up to 1 GB) stores a file and answers `{url, path, size, mimeType, expiresAt}`; `GET /files/<id>/<name>` serves it for 24 hours to anyone with the link (images, video, PDF and plain text inline, everything else as a download, always sandboxed). At most 4 GB are kept; the oldest go first.

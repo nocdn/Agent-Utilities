@@ -1,19 +1,116 @@
-import { defineApp, router, toolAnnotations, withApprovals } from "apps"
+import {
+  boolean,
+  defineApp,
+  defineProvider,
+  event,
+  object,
+  router,
+  secrets,
+  string,
+  toolAnnotations,
+  withApprovals,
+  type Webhook,
+  type WebhookContext,
+} from "apps"
 import { mcpRouter } from "apps/mcp"
 import { always } from "apps/operations/approval"
 
 /** Shown to agents beside this app's tools. */
 const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
-  "location and location history, Reminders, contacts, notifications, steps, motion, device status) and " +
-  "their MacBook at home (Apple " +
-  "Notes, Messages, and a real Chrome browser through the browser_* tools). Browser fallback: for web " +
+  "location and location history, saved places with arrival/departure triggers, Reminders, contacts, " +
+  "notifications, steps, motion, device status) and their MacBook at home (Apple " +
+  "Notes, Messages, and a real Chrome browser through the browser_* tools). Place triggers: to act when the " +
+  "user arrives at or leaves a saved place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
+  "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +
   "clear, \"access denied\", 403/429, a rate limit, a region block or a login wall), switch to the " +
   "browser_* tools: they drive a real Chrome on the user's MacBook in their home, on a home internet " +
   "connection, which sites rarely block. The browser-fallback skill explains how."
 
-export default defineApp({}, async ({ signal, cache }) => ({
+/** The Agent Utilities server, as the source of trigger events. Linking it for everyone enables the webhook below. */
+const server = defineProvider({
+  name: "Agent Utilities server",
+  hosts: ["your-host"],
+  auth: {
+    token: secrets({
+      label: "Server access token",
+      guide: "Paste your Agent Utilities server's AUTH_TOKEN.",
+      fields: object({ token: string({ description: "The server's AUTH_TOKEN." }) }),
+    }),
+  },
+})
+
+/** Raised when a place trigger (create_place_trigger) fires. */
+const triggerFired = event({
+  description:
+    "A place trigger fired: the user arrived at or left one of their saved places (Home, Work…). Create the trigger " +
+    "with create_place_trigger first, then subscribe with the filter trigger = its id so only that trigger wakes you. " +
+    "data: trigger_id, place, kind (arrive or leave), occurred_at (the user's local time), note (what you said you'd " +
+    "do), repeat, test (true for test_place_trigger), summary.",
+  filters: { trigger: string(), place: string(), kind: string() },
+  payload: object({
+    trigger_id: string(),
+    place: string(),
+    kind: string(),
+    occurred_at: string(),
+    time_zone: string(),
+    note: string().optional(),
+    repeat: boolean(),
+    test: boolean(),
+    device: string().optional(),
+    summary: string(),
+  }),
+})
+
+const requirements = { app: { accounts: { server } }, events: { "trigger.fired": triggerFired } }
+
+const empty = object({})
+
+/**
+ * The server POSTs each fired trigger here, signed with `x-agent-utilities-signature: sha256=<hex HMAC of the body>`.
+ * Set the server's EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET to this webhook's Callback URL and Signing secret.
+ */
+const triggerEvents = {
+  account: { app: "server" },
+  config: empty,
+  state: empty,
+  setup: {
+    instructions:
+      "On the Agent Utilities server, set EVENTS_WEBHOOK_URL to the Callback URL and EVENTS_WEBHOOK_SECRET to the Signing secret, then restart it.",
+    signingSecret: "executor",
+  },
+  async handle(ctx, { request, secret }) {
+    const bytes = await request.arrayBuffer()
+    const signature = request.headers.get("x-agent-utilities-signature") ?? ""
+    if (!/^sha256=[a-f0-9]{64}$/.test(signature)) return new Response("Invalid signature", { status: 401 })
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"])
+    const digest = Uint8Array.from(signature.slice(7).match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))
+    if (!(await crypto.subtle.verify("HMAC", key, digest, bytes))) return new Response("Invalid signature", { status: 401 })
+
+    let body: any
+    try {
+      body = JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return new Response("Invalid JSON", { status: 400 })
+    }
+    // The server retries a delivery for up to 6 hours; anything older is a replay.
+    if (!(Date.parse(body?.sent_at) > Date.now() - 24 * 3600_000)) return new Response("Stale event", { status: 400 })
+    try {
+      // The event id stays the same across the server's retries, so Executor delivers it once.
+      ctx.events.emit("trigger.fired", body.data, {
+        id: String(body.id),
+        occurredAt: Number(body.occurred_at_ms) || Date.now(),
+        filters: { trigger: String(body.trigger), place: String(body.place), kind: String(body.kind) },
+      })
+    } catch (error) {
+      return new Response(`Invalid event: ${error instanceof Error ? error.message : String(error)}`, { status: 400 })
+    }
+    return new Response("ok", { status: 200 })
+  },
+} satisfies Webhook<WebhookContext<typeof requirements, "app">, typeof empty, typeof empty>
+
+export default defineApp(requirements, async ({ signal, cache }) => ({
   tools: withApprovals(
     // The server's own title and instructions are kept; only the description is set here.
     router(
@@ -29,4 +126,5 @@ export default defineApp({}, async ({ signal, cache }) => ({
     // Ask before running tools the server marks destructive. Edit this rule to change which tools need approval.
     (tool) => (toolAnnotations(tool)?.destructiveHint === true ? always() : undefined),
   ),
+  webhooks: { triggerEvents },
 }))
