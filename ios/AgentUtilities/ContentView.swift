@@ -61,6 +61,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @AppStorage(SettingsKey.sharingEnabled, store: AppSettings.defaults) private var sharingEnabled = false
     @AppStorage(SettingsKey.backgroundEnabled, store: AppSettings.defaults) private var backgroundEnabled = false
+    @AppStorage(SettingsKey.historyEnabled, store: AppSettings.defaults) private var historySwitch = true
     @AppStorage(SettingsKey.notifyOnRequest, store: AppSettings.defaults) private var notifyOnRequest = false
     @AppStorage(SettingsKey.serverURL, store: AppSettings.defaults) private var serverURL = ""
     @AppStorage(SettingsKey.authToken, store: AppSettings.defaults) private var authToken = ""
@@ -71,9 +72,15 @@ struct SettingsView: View {
     @ObservedObject private var location = LocationService.shared
     @ObservedObject private var connection = AgentConnection.shared
     @State private var sendState: SendState = .idle
+    @State private var deleteState: DeleteState = .idle
+    @State private var confirmDelete = false
 
     private enum SendState: Equatable {
         case idle, sending, sent, failed(String)
+    }
+
+    private enum DeleteState: Equatable {
+        case idle, deleting, deleted(String), failed(String)
     }
 
     var body: some View {
@@ -98,6 +105,16 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(sharingEnabled == false)
+
+                    Toggle(isOn: $historySwitch) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Location history")
+                            Text("Keep a record of the places you visit and the routes between them on your server, so agents can see where you've been. Uses iOS's low-power visit and significant-change updates, never continuous GPS.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(sharingEnabled == false || backgroundEnabled == false)
 
                     Toggle(isOn: $notifyOnRequest) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -213,6 +230,29 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button(role: .destructive) {
+                        confirmDelete = true
+                    } label: {
+                        HStack {
+                            Label("Delete Location History", systemImage: "trash")
+                            Spacer()
+                            if deleteState == .deleting { ProgressView() }
+                        }
+                    }
+                    .disabled(AppSettings.isServerConfigured == false || deleteState == .deleting)
+                    .confirmationDialog("Delete your location history from the server?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("Delete History", role: .destructive) { deleteHistory() }
+                    } message: {
+                        Text("Agents will no longer see where you've been. New places are still recorded while Location history is on.")
+                    }
+                } footer: {
+                    switch deleteState {
+                    case .deleted(let detail), .failed(let detail): Text(detail)
+                    default: Text("Your server keeps location history for a year by default. Turning Location history off stops recording; this deletes what's already there.")
+                    }
+                }
+
+                Section {
                     ShareLink(item: DiagnosticsLog.fileURL, preview: SharePreview("Agent Utilities log")) {
                         Label("Export Logs", systemImage: "doc.text.magnifyingglass")
                     }
@@ -238,6 +278,10 @@ struct SettingsView: View {
                 AgentConnection.shared.settingsChanged()
             }
             .onChange(of: backgroundEnabled) { _, _ in AgentConnection.shared.settingsChanged() }
+            .onChange(of: historySwitch) { _, enabled in
+                DiagnosticsLog.log("history: switch \(enabled ? "on" : "off")")
+                AgentConnection.shared.settingsChanged()
+            }
             .onChange(of: notifyOnRequest) { _, enabled in
                 if enabled { Task { await Notifier.requestAuthorization() } }
             }
@@ -316,6 +360,21 @@ struct SettingsView: View {
                 sendState = .sent
             } catch {
                 sendState = .failed((error as? LocationError)?.errorDescription ?? "Couldn't reach the server.")
+            }
+        }
+    }
+
+    private func deleteHistory() {
+        deleteState = .deleting
+        Task {
+            do {
+                let deleted = try await DeviceAPI.deleteHistory()
+                LocationHistoryRecorder.shared.clearQueue()
+                DiagnosticsLog.log("history: deleted on the server (\(deleted.points) points, \(deleted.visits) visits)")
+                deleteState = .deleted("Deleted \(deleted.points) points and \(deleted.visits) visits from your server.")
+            } catch {
+                DiagnosticsLog.log("history: delete failed: \(error.localizedDescription)")
+                deleteState = .failed("Couldn't reach the server, so nothing was deleted. Try again when you're online.")
             }
         }
     }

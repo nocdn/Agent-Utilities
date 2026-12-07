@@ -27,6 +27,58 @@ enum DeviceAPI {
         return false
     }
 
+    enum BatchResult {
+        /// The server took the batch; `rejected` items were invalid and won't be retried.
+        case delivered(rejected: Int)
+        /// The server doesn't know this device yet (its hello hasn't arrived): say hello, then send again.
+        case unknownDevice
+        case failed(String)
+    }
+
+    /// Posts several device messages at once (queued location history). The server answers each one.
+    static func postBatch(_ messages: [[String: Any]]) async -> BatchResult {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false else { return .failed("server not configured") }
+        let payload = messages.map { message -> [String: Any] in
+            var message = message
+            message["deviceId"] = AppSettings.deviceID
+            return message
+        }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return .failed("couldn't encode the batch") }
+        var request = URLRequest(url: base.appending(path: "api/device/messages"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { return .failed("HTTP \(status)") }
+            let results = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+            let rejected = results.filter { $0["ok"] as? Bool == false }
+            if rejected.isEmpty == false, rejected.allSatisfy({ $0["error"] as? String == "Unknown device" }) { return .unknownDevice }
+            return .delivered(rejected: rejected.count)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// Deletes this device's location history on the server. Returns how many points and visits went.
+    static func deleteHistory() async throws -> (points: Int, visits: Int) {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false else { throw URLError(.badURL) }
+        var request = URLRequest(url: base.appending(path: "api/device/history/delete"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["deviceId": AppSettings.deviceID])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let deleted = json["deleted"] as? [String: Any] else { throw URLError(.badServerResponse) }
+        return (deleted["points"] as? Int ?? 0, deleted["visits"] as? Int ?? 0)
+    }
+
     /// Requests the server is still waiting on for this device (location requests and commands).
     static func pending() async -> [[String: Any]] {
         guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false,

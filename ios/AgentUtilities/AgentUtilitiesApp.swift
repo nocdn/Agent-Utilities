@@ -46,6 +46,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         LocationService.shared.applyMode()
         AgentConnection.shared.start()
         application.registerForRemoteNotifications()
+        #if DEBUG
+        // Simulators never report visits: -AUTestVisit records one (arrival, then departure) where the device is.
+        if ProcessInfo.processInfo.arguments.contains("-AUTestVisit") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                guard let here = LocationService.shared.lastLocation?.coordinate else { return DiagnosticsLog.log("test visit: no location yet") }
+                let arrival = Date().addingTimeInterval(-40 * 60)
+                await LocationHistoryRecorder.shared.record(.init(coordinate: here, accuracy: 35, arrival: arrival, departure: nil))
+                await LocationHistoryRecorder.shared.record(.init(coordinate: here, accuracy: 20, arrival: arrival, departure: Date()))
+            }
+        }
+        #endif
         return true
     }
 

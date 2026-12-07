@@ -30,6 +30,8 @@ enum LocationError: LocalizedError {
 }
 
 struct LocationAddress {
+    /// A point of interest's name when the place has one (a shop, a station), else the street address.
+    var name: String?
     var full: String?
     var short: String?
     var city: String?
@@ -45,8 +47,12 @@ struct LocationAddress {
     }
 }
 
-/// Wraps CLLocationManager: authorization, one-shot fresh fixes for agent requests,
-/// and an optional low-power background session that keeps the app reachable.
+/// Wraps CLLocationManager: authorization, one-shot fresh fixes for agent requests, and the owner's opt-in
+/// low-power monitoring (significant changes, plus visits for the location history).
+///
+/// Nothing here may raise the Dynamic Island's background-location pill: no `CLBackgroundActivitySession`, no
+/// continuous updates, and `showsBackgroundLocationIndicator` stays off. Significant-change and visit monitoring
+/// are the system's own low-power services (the approach Life360 and similar apps use with Always access).
 @MainActor
 final class LocationService: NSObject, ObservableObject {
     static let shared = LocationService()
@@ -55,24 +61,33 @@ final class LocationService: NSObject, ObservableObject {
     @Published private(set) var accuracyAuthorization: CLAccuracyAuthorization
     @Published private(set) var lastLocation: CLLocation?
 
-    /// Called for locations delivered by significant-change monitoring (not by agent requests).
-    var onBackgroundUpdate: ((CLLocation) -> Void)?
+    /// Called for locations delivered by significant-change monitoring (not by agent requests), oldest first.
+    var onBackgroundUpdate: (([CLLocation]) -> Void)?
+    /// Called when iOS reports arriving at or leaving a place (visit monitoring, location history only).
+    var onVisit: ((CLVisit) -> Void)?
     var onAuthorizationChange: (() -> Void)?
 
     private let manager = CLLocationManager()
     private var waiters: [UUID: Waiter] = [:]
     /// Significant-change monitoring: low power, no Dynamic Island indicator, and it relaunches the app after it moves.
     private var isPassiveMonitoring = false
+    /// Visit monitoring: the lowest-power location service there is; on only while location history is.
+    private(set) var isMonitoringVisits = false
+    var isMonitoringSignificantChanges: Bool { isPassiveMonitoring }
     private var wantsAlwaysUpgrade = false
     private var authorizationWaiters: [CheckedContinuation<Void, Never>] = []
 
     private struct Waiter {
         let continuation: CheckedContinuation<CLLocation, Error>
         let startedAt: Date
+        /// What Core Location is asked for: best for agent requests, about 100 m (Wi-Fi, no GPS) for history.
+        let desiredAccuracy: CLLocationAccuracy
+        /// A fix this accurate ends the wait immediately; otherwise the best fix within the timeout wins.
+        let goodEnough: CLLocationAccuracy
         var best: CLLocation?
     }
 
-    /// A fix this accurate ends a request immediately; otherwise the best fix within the timeout wins.
+    /// A fix this accurate ends an agent's request immediately.
     private let goodEnoughAccuracy: CLLocationAccuracy = 20
 
     override init() {
@@ -153,6 +168,17 @@ final class LocationService: NSObject, ObservableObject {
             manager.stopMonitoringSignificantLocationChanges()
             isPassiveMonitoring = false
         }
+        // Visits need Always access; they relaunch the app in the background like significant changes do.
+        let wantsVisits = wantsBackground && AppSettings.historySwitch && authorization == .authorizedAlways
+        if wantsVisits != isMonitoringVisits {
+            DiagnosticsLog.log("history: visit monitoring \(wantsVisits ? "on" : "off")")
+        }
+        if wantsVisits {
+            manager.startMonitoringVisits()
+        } else {
+            manager.stopMonitoringVisits()
+        }
+        isMonitoringVisits = wantsVisits
         updateEngine()
     }
 
@@ -163,7 +189,7 @@ final class LocationService: NSObject, ObservableObject {
             // With Always access and the indicator off, this doesn't show the Dynamic Island pill.
             manager.allowsBackgroundLocationUpdates = authorization == .authorizedAlways
             manager.showsBackgroundLocationIndicator = false
-            manager.desiredAccuracy = kCLLocationAccuracyBest
+            manager.desiredAccuracy = waiters.values.map(\.desiredAccuracy).min() ?? kCLLocationAccuracyBest
             manager.distanceFilter = kCLDistanceFilterNone
             manager.startUpdatingLocation()
         } else {
@@ -189,9 +215,21 @@ final class LocationService: NSObject, ObservableObject {
             return recent
         }
 
+        return try await wait(desiredAccuracy: kCLLocationAccuracyBest, goodEnough: goodEnoughAccuracy, timeout: timeout)
+    }
+
+    /// A cheap fix for the location history, when a significant-change update was only cell-tower accurate:
+    /// about 100 m (Wi-Fi positioning, no GPS), for at most a few seconds. Nil if none came or access isn't Always
+    /// (a background fix without Always access would raise the location pill).
+    func quickFix(timeout: TimeInterval = 8) async -> CLLocation? {
+        guard manager.authorizationStatus == .authorizedAlways else { return nil }
+        return try? await wait(desiredAccuracy: kCLLocationAccuracyHundredMeters, goodEnough: 100, timeout: timeout)
+    }
+
+    private func wait(desiredAccuracy: CLLocationAccuracy, goodEnough: CLLocationAccuracy, timeout: TimeInterval) async throws -> CLLocation {
         let id = UUID()
         return try await withCheckedThrowingContinuation { continuation in
-            waiters[id] = Waiter(continuation: continuation, startedAt: Date())
+            waiters[id] = Waiter(continuation: continuation, startedAt: Date(), desiredAccuracy: desiredAccuracy, goodEnough: goodEnough)
             updateEngine()
             manager.requestLocation()
             Task { [weak self] in
@@ -224,14 +262,16 @@ final class LocationService: NSObject, ObservableObject {
                 }
             }
             waiters[id] = waiter
-            if let best = waiter.best, best.horizontalAccuracy <= goodEnoughAccuracy {
+            if let best = waiter.best, best.horizontalAccuracy <= waiter.goodEnough {
                 finishWaiter(id)
             }
         }
 
         if waiters.isEmpty, isPassiveMonitoring {
-            DiagnosticsLog.log("significant-change update ±\(Int(latest.horizontalAccuracy))m")
-            onBackgroundUpdate?(latest)
+            let valid = locations.filter { $0.horizontalAccuracy >= 0 }
+            guard valid.isEmpty == false else { return }
+            DiagnosticsLog.log("significant-change update ±\(Int(latest.horizontalAccuracy))m (\(valid.count) fix\(valid.count == 1 ? "" : "es"), age \(Int(-latest.timestamp.timeIntervalSinceNow))s)")
+            onBackgroundUpdate?(valid)
         }
     }
 
@@ -249,6 +289,7 @@ final class LocationService: NSObject, ObservableObject {
                 guard let request = MKReverseGeocodingRequest(location: location),
                       let item = try? await request.mapItems.first else { return nil }
                 return LocationAddress(
+                    name: item.name,
                     full: item.address?.fullAddress,
                     short: item.address?.shortAddress,
                     city: item.addressRepresentations?.cityWithContext,
@@ -269,6 +310,15 @@ final class LocationService: NSObject, ObservableObject {
 extension LocationService: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         Task { @MainActor in self.handle(locations) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didVisit visit: CLVisit) {
+        Task { @MainActor in
+            let arrival = visit.arrivalDate == .distantPast ? "?" : visit.arrivalDate.formatted(date: .omitted, time: .shortened)
+            let departure = visit.departureDate == .distantFuture ? "still there" : "left \(visit.departureDate.formatted(date: .omitted, time: .shortened))"
+            DiagnosticsLog.log("history: visit arrived \(arrival), \(departure) ±\(Int(visit.horizontalAccuracy))m")
+            self.onVisit?(visit)
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

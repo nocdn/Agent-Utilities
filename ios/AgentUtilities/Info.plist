@@ -41,7 +41,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Agent Utilities connects to your self-hosted server, which may be on your local network.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Always access lets Agent Utilities answer your agents' location requests while the app is in the background.</string>
+	<string>Always access lets Agent Utilities answer your agents' location requests, and keep your location history if you turn it on, while the app is in the background.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Agent Utilities shares your location with the AI agents connected to your server, and only while location sharing is turned on.</string>
 	<key>NSMotionUsageDescription</key>

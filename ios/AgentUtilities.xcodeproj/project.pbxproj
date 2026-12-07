@@ -16,6 +16,7 @@
 		7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39D70768C49EFB972E755 /* ContentView.swift */; };
 		8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
+		9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */; };
 		9BF84E4E253F10092DF89F9D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD0389A0AA315E2359AACFF /* NotificationService.swift */; };
 		A57BB7062005361C7F7D1162 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994550786D7F021F84EA0380 /* LocationService.swift */; };
@@ -68,6 +69,7 @@
 		994550786D7F021F84EA0380 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
 		9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9F5D4CEC5DE00F2935A7FF45 /* AgentConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentConnection.swift; sourceTree = "<group>"; };
+		A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationHistoryRecorder.swift; sourceTree = "<group>"; };
 		BD9832BB230DCEA068EF3165 /* AgentUtilities.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AgentUtilities.entitlements; sourceTree = "<group>"; };
 		D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAPI.swift; sourceTree = "<group>"; };
 		D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLog.swift; sourceTree = "<group>"; };
@@ -107,6 +109,7 @@
 				9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */,
 				D5A39D70768C49EFB972E755 /* ContentView.swift */,
 				61DAD243F12931FC61D37C6B /* Info.plist */,
+				A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */,
 				994550786D7F021F84EA0380 /* LocationService.swift */,
 				7206A0A28DA5C1B59ED854AB /* Notifier.swift */,
 			);
@@ -263,6 +266,7 @@
 				7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */,
 				3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */,
 				7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */,
+				9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */,
 				AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */,
 				4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */,
 			);

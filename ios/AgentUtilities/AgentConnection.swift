@@ -46,8 +46,16 @@ final class AgentConnection: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        LocationService.shared.onBackgroundUpdate = { [weak self] location in
-            self?.sendBackgroundUpdate(location)
+        LocationService.shared.onBackgroundUpdate = { [weak self] locations in
+            if AppSettings.historyEnabled {
+                // Every fix goes into the history (and keeps get_last_known_location fresh on the way).
+                Task { await LocationHistoryRecorder.shared.record(locations) }
+            } else if let latest = locations.last {
+                self?.sendBackgroundUpdate(latest)
+            }
+        }
+        LocationService.shared.onVisit = { visit in
+            Task { await LocationHistoryRecorder.shared.record(visit) }
         }
         LocationService.shared.onAuthorizationChange = { [weak self] in
             Task { await self?.sendStatus() }
@@ -89,6 +97,7 @@ final class AgentConnection: NSObject, ObservableObject {
         }
         await sendStatus()
         await answerPendingRequests()
+        await LocationHistoryRecorder.shared.flush()
         await CommandExecutor.clearReadNotifications()
     }
 
@@ -154,7 +163,10 @@ final class AgentConnection: NSObject, ObservableObject {
         state = .connected
         connectedAt = Date()
         DiagnosticsLog.log("socket connected")
-        Task { await sendStatus() }
+        Task {
+            await sendStatus()
+            await LocationHistoryRecorder.shared.flush()
+        }
         pingTask?.cancel()
         pingTask = Task {
             while Task.isCancelled == false {
@@ -257,9 +269,11 @@ final class AgentConnection: NSObject, ObservableObject {
                 "accuracy": location.accuracyDescription,
                 "sharingEnabled": AppSettings.sharingEnabled,
                 "backgroundEnabled": AppSettings.backgroundEnabled,
+                "historyEnabled": AppSettings.historyEnabled,
                 "notificationsAuthorized": await Notifier.isAuthorized(),
                 "features": CommandExecutor.features(),
             ],
+            "history": LocationHistoryRecorder.shared.status,
         ]
         if let pushToken {
             message["push"] = ["token": pushToken, "environment": DeviceInfo.pushEnvironment]
@@ -459,17 +473,7 @@ final class AgentConnection: NSObject, ObservableObject {
     }
 
     private func serialize(_ location: CLLocation) -> [String: Any] {
-        var result: [String: Any] = [
-            "latitude": location.coordinate.latitude,
-            "longitude": location.coordinate.longitude,
-            "horizontalAccuracy": location.horizontalAccuracy,
-            "altitude": location.altitude,
-            "verticalAccuracy": location.verticalAccuracy,
-            "timestamp": ISO8601DateFormatter().string(from: location.timestamp),
-        ]
-        if location.speed >= 0 { result["speed"] = location.speed }
-        if location.course >= 0 { result["course"] = location.course }
-        return result
+        location.agentPayload
     }
 }
 

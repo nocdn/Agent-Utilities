@@ -5,6 +5,8 @@ enum SettingsKey {
     static let sharingEnabled = "sharingEnabled"
     /// Renamed from "backgroundEnabled" so existing installs start with background monitoring off.
     static let backgroundEnabled = "backgroundUpdatesEnabled"
+    /// Keep a location history (visits and significant-change points) on the server. Needs background updates.
+    static let historyEnabled = "locationHistoryEnabled"
     static let notifyOnRequest = "notifyOnRequest"
     static let serverURL = "serverURL"
     static let authToken = "authToken"
@@ -41,6 +43,10 @@ enum AppSettings {
 
     static var sharingEnabled: Bool { defaults.bool(forKey: SettingsKey.sharingEnabled) }
     static var backgroundEnabled: Bool { defaults.bool(forKey: SettingsKey.backgroundEnabled) }
+    /// On unless the owner turns it off; it only records while background updates are on.
+    static var historySwitch: Bool { defaults.object(forKey: SettingsKey.historyEnabled) as? Bool ?? true }
+    /// Whether the app records location history right now.
+    static var historyEnabled: Bool { sharingEnabled && backgroundEnabled && historySwitch }
     static var notifyOnRequest: Bool { defaults.bool(forKey: SettingsKey.notifyOnRequest) }
     /// Agent features default to on: iOS's own permission prompt is the real gate.
     static var remindersEnabled: Bool { defaults.object(forKey: SettingsKey.remindersEnabled) as? Bool ?? true }
@@ -90,6 +96,12 @@ enum AppSettings {
         }
         if let server = value(after: "-AUServerURL") { defaults.set(server, forKey: SettingsKey.serverURL) }
         if let token = value(after: "-AUAuthToken") { defaults.set(token, forKey: SettingsKey.authToken) }
+        // Switches by key, for testing in the simulator: -AUSet sharingEnabled=1,backgroundUpdatesEnabled=1
+        for pair in value(after: "-AUSet")?.split(separator: ",") ?? [] {
+            let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard parts.count == 2, [SettingsKey.sharingEnabled, SettingsKey.backgroundEnabled, SettingsKey.historyEnabled].contains(parts[0]) else { continue }
+            defaults.set(parts[1] == "1" || parts[1].lowercased() == "yes", forKey: parts[0])
+        }
     }
 }
 
