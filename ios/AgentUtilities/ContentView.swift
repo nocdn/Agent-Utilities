@@ -72,11 +72,16 @@ struct SettingsView: View {
     @ObservedObject private var location = LocationService.shared
     @ObservedObject private var connection = AgentConnection.shared
     @ObservedObject private var places = PlacesStore.shared
-    @State private var editingPlace: SavedPlace?
-    @State private var addingPlace = false
+    @State private var placeEditor: PlaceEditorItem?
     @State private var sendState: SendState = .idle
     @State private var deleteState: DeleteState = .idle
     @State private var confirmDelete = false
+
+    /// What the place editor sheet shows: a saved place, or a new one when `place` is nil.
+    private struct PlaceEditorItem: Identifiable {
+        let id = UUID()
+        let place: SavedPlace?
+    }
 
     private enum SendState: Equatable {
         case idle, sending, sent, failed(String)
@@ -133,7 +138,7 @@ struct SettingsView: View {
                 Section {
                     ForEach(places.places) { place in
                         Button {
-                            editingPlace = place
+                            placeEditor = PlaceEditorItem(place: place)
                         } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(place.name)
@@ -147,7 +152,7 @@ struct SettingsView: View {
                     .onDelete { places.remove(at: $0) }
 
                     Button {
-                        addingPlace = true
+                        placeEditor = PlaceEditorItem(place: nil)
                     } label: {
                         Label("Add Place", systemImage: "plus")
                     }
@@ -156,12 +161,6 @@ struct SettingsView: View {
                     Text("Places")
                 } footer: {
                     Text(placesFooter)
-                }
-                .sheet(item: $editingPlace) { place in
-                    PlaceEditor(place: place)
-                }
-                .sheet(isPresented: $addingPlace) {
-                    PlaceEditor(place: nil)
                 }
 
                 Section {
@@ -307,6 +306,11 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            // On the Form, not the Places section: a Form applies a section's modifiers to each of its rows, and the
+            // copies presenting at once dismissed Settings instead of showing the editor.
+            .sheet(item: $placeEditor) { item in
+                PlaceEditor(place: item.place)
+            }
             .onChange(of: sharingEnabled) { _, enabled in
                 if enabled {
                     location.requestAuthorization()
