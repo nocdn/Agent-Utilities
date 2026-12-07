@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
+import type { EventsConfig } from "./places";
 
 export interface ApnsConfig {
   keyId: string;
@@ -26,6 +27,8 @@ export interface Config {
   userResponseMs: number;
   /** Days of location history to keep; 0 keeps everything. */
   historyRetentionDays: number;
+  /** Where fired place triggers go (the Executor app's webhook), and the event name agents subscribe to. */
+  events: EventsConfig;
 }
 
 function env(name: string): string | undefined {
@@ -77,5 +80,10 @@ export function loadConfig(): Config {
     defaultTimeoutMs: Math.min(Math.max(timeoutSeconds, 5), 120) * 1000,
     userResponseMs: Math.min(Math.max(Number(env("USER_RESPONSE_SECONDS") ?? 30), 10), 110) * 1000,
     historyRetentionDays: Math.max(Math.round(Number(env("LOCATION_HISTORY_DAYS") ?? 365)) || 0, 0),
+    events: {
+      webhookUrl: env("EVENTS_WEBHOOK_URL"),
+      webhookSecret: env("EVENTS_WEBHOOK_SECRET"),
+      eventName: env("EVENTS_NAME") ?? "agent-utilities.trigger.fired",
+    },
   };
 }

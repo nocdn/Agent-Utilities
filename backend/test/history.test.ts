@@ -144,7 +144,7 @@ test("fixes near a place after a long gap keep the stay going instead of making 
 function config(dataDir: string): Config {
   return {
     port: 0, host: "127.0.0.1", dataDir, authToken: "t", authTokenSource: "env", apns: null,
-    defaultTimeoutMs: 5000, userResponseMs: 10000, historyRetentionDays: 365,
+    defaultTimeoutMs: 5000, userResponseMs: 10000, historyRetentionDays: 365, events: { eventName: "agent-utilities.trigger.fired" },
   };
 }
 

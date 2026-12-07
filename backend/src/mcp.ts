@@ -1,7 +1,8 @@
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
-import { formatInZone, isValidTimeZone } from "./geo";
+import { distanceMeters, formatInZone, isValidTimeZone } from "./geo";
+import { findPlace, type PlaceTrigger, type SavedPlace } from "./places";
 import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
@@ -24,6 +25,7 @@ const INSTRUCTIONS = `Agent Utilities connects you to the user's own devices (iP
 Use get_current_location when you need to know where the user is right now — it asks the phone for a fresh GPS fix, which usually takes a few seconds.
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
 Use get_location_history for where the user has been: places they stayed (with arrival and departure times) and journeys between them, for a ready-made range (last_hour, today, yesterday, last_7_days…), a number of hours or days back, or start/end. It reads the server's record and never wakes the phone.
+Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a saved place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
@@ -108,10 +110,12 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
             significant_changes: device.history?.significantChanges,
             visits_monitoring: device.history?.visitsMonitoring,
             pending_on_phone: device.history?.pending,
+            moving_geofence: device.history?.leash,
             last_event: device.history?.lastEventAt,
             last_upload: device.history?.lastUploadAt,
             last_error: device.history?.lastError,
           }),
+    saved_places: device.places ? strip({ count: device.places.length, watched: device.history?.placesMonitored }) : undefined,
     notifications_allowed: device.permissions.notificationsAuthorized,
     // Per feature: whether the owner turned it on in the app, and the iOS permission state.
     features: device.permissions.features,
@@ -194,15 +198,16 @@ const reminderFields = {
   },
   location_alarm: {
     type: "object",
-    description: "Remind the user when they arrive at or leave a place (needs location access).",
+    description: "Remind the user when they arrive at or leave a place (needs location access). Give a saved place (see list_places) or coordinates.",
     properties: {
+      place: { type: "string", description: "A place the user saved in the app, e.g. 'Home' (see list_places). Use instead of latitude/longitude." },
       latitude: { type: "number" },
       longitude: { type: "number" },
-      radius_meters: { type: "number", description: "Default 150." },
+      radius_meters: { type: "number", description: "Default 150, or the saved place's radius." },
       trigger: { type: "string", enum: ["arriving", "leaving"] },
       name: { type: "string", description: "Place name shown in the reminder, e.g. 'Home' or 'Tesco'." },
     },
-    required: ["latitude", "longitude", "trigger"],
+    required: ["trigger"],
     additionalProperties: false,
   },
   recurrence: {
@@ -223,6 +228,29 @@ const reminderFields = {
     additionalProperties: false,
   },
 } as const;
+
+/** Turns location_alarm.place (a saved place's name) into the coordinates the phone needs. */
+function resolvePlaceAlarms(device: DeviceRecord, params: Record<string, any>): string | undefined {
+  const alarms = [params.location_alarm, ...(Array.isArray(params.reminders) ? params.reminders.map((r: any) => r?.location_alarm) : [])];
+  for (const alarm of alarms) {
+    if (!alarm || typeof alarm !== "object" || typeof alarm.place !== "string") continue;
+    const place = findPlace(device.places ?? [], alarm.place);
+    if (!place) return unknownPlace(device, alarm.place);
+    alarm.latitude = place.latitude;
+    alarm.longitude = place.longitude;
+    alarm.radius_meters ??= place.radius;
+    alarm.name ??= place.name;
+    delete alarm.place;
+  }
+  return undefined;
+}
+
+function unknownPlace(device: DeviceRecord, query: string): string {
+  const names = (device.places ?? []).map((p) => `"${p.name}"`);
+  return names.length
+    ? `No saved place matches "${query}". Saved places on ${device.name}: ${names.join(", ")}. The user can add more in the Agent Utilities app: Settings → Places.`
+    : `${device.name} has no saved places yet. Ask the user to add them in the Agent Utilities app: Settings → Places (e.g. Home and Work).`;
+}
 
 /** Tools that run on the phone itself through the Agent Utilities app. */
 function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<string, unknown>): Tool[] {
@@ -249,6 +277,8 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
       if (invalid) return jsonResult({ status: "error", code: "invalid", message: invalid }, true);
       const device = hub.find(deviceQuery, name);
       if (!device) return noDevice(hub, deviceQuery, name);
+      const placeError = resolvePlaceAlarms(device, params);
+      if (placeError) return jsonResult({ status: "error", code: "invalid", device: device.name, message: placeError }, true);
       console.log(new Date().toISOString(), "[mcp]", `command ${name}`);
       const outcome = await hub.runCommand(device, name, params, {
         timeoutMs: config.defaultTimeoutMs,
@@ -481,7 +511,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       name: "get_location_history",
       title: "Get location history",
       description:
-        "Where the user has been. Returns a timeline of places they stayed (name and address when known, arrival and departure, duration) and the journeys between them (distance, duration, likely mode of travel), the places they spent the most time at, and where they were last seen. Reads the server's record, so it's instant and never wakes the phone. Pick a ready-made range (last_hour, today, yesterday, last_7_days…), hours or days back from now, or start/end. The iPhone records a point about every 500 m of movement and when the user arrives at or leaves a place, so expect few points while they stay put.",
+        "Where the user has been. Returns a timeline of places they stayed (name and address when known, arrival and departure, duration) and the journeys between them (distance, duration, likely mode of travel), the places they spent the most time at, and where they were last seen. Reads the server's record, so it's instant and never wakes the phone. Pick a ready-made range (last_hour, today, yesterday, last_7_days…), hours or days back from now, or start/end. The iPhone records a point every few hundred metres of movement (about once a minute in a car) and when the user arrives at or leaves a place, so expect few points while they stay put. Stays at a saved place (see list_places) carry its name, e.g. Home.",
       inputSchema: {
         type: "object",
         properties: {
@@ -505,6 +535,82 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: async (args) => locationHistory(args ?? {}),
+    },
+    {
+      name: "list_places",
+      title: "List saved places",
+      description:
+        "The places the user saved in the Agent Utilities app (Home, Work…), whether they're at one right now (from the phone's geofences, no phone wake-up needed), when they last arrived and left, and the place triggers waiting on them.",
+      inputSchema: { type: "object", properties: { device: deviceProperty }, additionalProperties: false },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: async (args) => listPlaces(args ?? {}),
+    },
+    {
+      name: "create_place_trigger",
+      title: "Create place trigger",
+      description:
+        "Wakes you when the user arrives at or leaves one of their saved places, e.g. \"when I get home, remind me to take out the trash\". The server raises an event when it happens; after creating the trigger, subscribe to the event this returns, filtered to the trigger's id, and act on it when it arrives (the event carries the place, the time and your note). Fires once unless repeat is true. Leaving only counts after 2 minutes away, so GPS drift doesn't fire it.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          place: { type: "string", description: "A saved place's name, e.g. 'Home' (see list_places)." },
+          on: { type: "string", enum: ["arrive", "leave"], description: "arrive: when the user gets there. leave: when they go." },
+          note: { type: "string", description: "What you want to do when it fires, in your own words. It comes back in the event, e.g. 'Remind them to take out the trash'." },
+          repeat: { type: "boolean", description: "Fire every time instead of once. Default false." },
+          expires_in_days: { type: "number", exclusiveMinimum: 0, description: "Stop waiting after this many days. Default: no limit." },
+          device: deviceProperty,
+        },
+        required: ["place", "on"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: async (args) => createPlaceTrigger(args ?? {}),
+    },
+    {
+      name: "cancel_place_trigger",
+      title: "Cancel place trigger",
+      description: "Stops a place trigger so it never fires (see list_places for the ids).",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "The trigger id, e.g. trg_1a2b3c4d5e6f." }, device: deviceProperty },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      run: async (args) => {
+        const found = placeDevice(args ?? {}, "cancel_place_trigger");
+        if ("error" in found) return found.error;
+        const trigger = hub.triggers!.cancelTrigger(found.device.id, String(args?.id ?? ""));
+        if (!trigger) return jsonResult({ status: "error", code: "not_found", message: `No trigger "${args?.id}". list_places shows the active ones.` }, true);
+        return jsonResult({ status: "ok", trigger: describeTrigger(trigger, found.timeZone, found.device) });
+      },
+    },
+    {
+      name: "test_place_trigger",
+      title: "Test place trigger",
+      description:
+        "Sends a test event for a trigger right now, marked test: true, so you can check your subscription receives it. The trigger stays armed. Returns whether the server handed the event over.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "The trigger id." }, device: deviceProperty },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: async (args) => {
+        const found = placeDevice(args ?? {}, "test_place_trigger");
+        if ("error" in found) return found.error;
+        if (!hub.triggers!.configured) return notConfigured();
+        const result = await hub.triggers!.testTrigger(found.device.id, String(args?.id ?? ""));
+        if (result.error === "not_found") return jsonResult({ status: "error", code: "not_found", message: `No trigger "${args?.id}". list_places shows the active ones.` }, true);
+        return result.ok
+          ? jsonResult({
+              status: "ok",
+              event_id: result.eventId,
+              message: `Test event sent as ${config.events.eventName}. If you're subscribed with this trigger's id, it should reach you within a minute (its data has test: true).`,
+            })
+          : jsonResult({ status: "error", code: "delivery_failed", event_id: result.eventId, message: `The server couldn't hand the event over: ${result.error}` }, true);
+      },
     },
     {
       name: "list_devices",
@@ -564,6 +670,113 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     ...commandTools(hub, config, deviceProperty),
   ];
 
+  function notConfigured(): ToolResult {
+    return jsonResult(
+      {
+        status: "error",
+        code: "not_configured",
+        message:
+          "Place triggers aren't set up on this server: it has nowhere to send events (EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET). For a plain reminder, use create_reminder with location_alarm instead.",
+      },
+      true,
+    );
+  }
+
+  function placeDevice(args: Record<string, any>, tool: string): { device: DeviceRecord; timeZone: string } | { error: ToolResult } {
+    const device = hub.find(args.device, tool);
+    if (!device) return { error: noDevice(hub, args.device, tool) };
+    if (!hub.triggers) return { error: jsonResult({ status: "error", code: "unavailable", message: "This server doesn't keep places." }, true) };
+    return { device, timeZone: isValidTimeZone(device.timeZone) ? device.timeZone : "UTC" };
+  }
+
+  function describeTrigger(trigger: PlaceTrigger, timeZone: string, device: DeviceRecord) {
+    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
+    const place = (device.places ?? []).find((p) => p.id === trigger.placeId);
+    return strip({
+      id: trigger.id,
+      place: place?.name ?? trigger.placeName,
+      place_removed: place ? undefined : true,
+      on: trigger.on,
+      note: trigger.note,
+      repeat: trigger.repeat,
+      status: trigger.status,
+      created: time(trigger.created),
+      expires: time(trigger.expires),
+      fired_count: trigger.firedCount || undefined,
+      last_fired: time(trigger.lastFired),
+      last_delivery: trigger.lastDelivery
+        ? strip({ state: trigger.lastDelivery.state, at: time(trigger.lastDelivery.at), test: trigger.lastDelivery.test || undefined, error: trigger.lastDelivery.error })
+        : undefined,
+      subscribe: trigger.status === "active" ? { event: config.events.eventName, filters: { trigger: trigger.id } } : undefined,
+    });
+  }
+
+  function describePlace(place: SavedPlace, device: DeviceRecord, timeZone: string) {
+    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
+    const status = hub.triggers!.placeStatus(device.id, place.id);
+    return strip({
+      name: place.name,
+      here_now: status.inside ?? undefined,
+      state: status.inside === null ? "unknown" : status.inside ? "there" : status.leaving ? "just left (confirming)" : "away",
+      since: time(status.since),
+      last_arrived: time(status.lastArrival),
+      last_left: time(status.lastDeparture),
+      radius_meters: place.radius,
+      latitude: Math.round(place.latitude * 1e5) / 1e5,
+      longitude: Math.round(place.longitude * 1e5) / 1e5,
+    });
+  }
+
+  function listPlaces(args: Record<string, any>): ToolResult {
+    const found = placeDevice(args, "list_places");
+    if ("error" in found) return found.error;
+    const { device, timeZone } = found;
+    const places = device.places ?? [];
+    const notes: string[] = [];
+    if (places.length === 0) notes.push(unknownPlace(device, ""));
+    if (places.length && device.history?.placesMonitored === 0) {
+      notes.push(`${device.name} isn't watching its places right now: it needs "Update location in the background" on and location access set to Always.`);
+    }
+    if (!hub.triggers!.configured) notes.push("Place triggers aren't set up on this server, so create_place_trigger is unavailable.");
+    return jsonResult({
+      status: "ok",
+      device: device.name,
+      time_zone: timeZone,
+      places: places.map((p) => describePlace(p, device, timeZone)),
+      triggers: hub.triggers!.triggers(device.id).map((t) => describeTrigger(t, timeZone, device)),
+      notes: notes.length ? notes : undefined,
+    });
+  }
+
+  function createPlaceTrigger(args: Record<string, any>): ToolResult {
+    const found = placeDevice(args, "create_place_trigger");
+    if ("error" in found) return found.error;
+    const { device, timeZone } = found;
+    if (!hub.triggers!.configured) return notConfigured();
+    const on = args.on === "leave" ? "leave" : args.on === "arrive" ? "arrive" : null;
+    if (!on) return jsonResult({ status: "error", code: "invalid", message: "on must be arrive or leave." }, true);
+    const place = findPlace(device.places ?? [], String(args.place ?? ""));
+    if (!place) return jsonResult({ status: "error", code: "not_found", device: device.name, message: unknownPlace(device, String(args.place ?? "")) }, true);
+    const days = Number(args.expires_in_days);
+    const expires = Number.isFinite(days) && days > 0 ? Date.now() + days * 86_400_000 : undefined;
+    const trigger = hub.triggers!.createTrigger(device.id, place, { on, note: typeof args.note === "string" ? args.note : undefined, repeat: args.repeat === true, expires });
+    const status = hub.triggers!.placeStatus(device.id, place.id);
+    const notes: string[] = [];
+    if (on === "arrive" && status.inside) notes.push(`The user is at ${place.name} right now, so this fires the next time they arrive.`);
+    if (on === "leave" && status.inside === false) notes.push(`The user isn't at ${place.name} right now, so this fires the next time they leave it.`);
+    if (device.history?.placesMonitored === 0) notes.push(`Warning: ${device.name} isn't watching its places right now (it needs "Update location in the background" and Always location access), so this can't fire until that's fixed.`);
+    return jsonResult({
+      status: "ok",
+      trigger: describeTrigger(trigger, timeZone, device),
+      next_steps:
+        `Subscribe to the ${config.events.eventName} event with the filter trigger = "${trigger.id}", so only this trigger wakes you. ` +
+        `Then you can call test_place_trigger with this id to check the event reaches you. ` +
+        `When the user ${on === "arrive" ? "arrives at" : "leaves"} ${place.name}, the event's data has the place, the time and your note. ` +
+        (trigger.repeat ? "It fires every time until cancelled." : "It fires once; afterwards you can end the subscription."),
+      notes: notes.length ? notes : undefined,
+    });
+  }
+
   function locationHistory(args: Record<string, any>): ToolResult {
     const device = hub.find(args.device, "get_location_history");
     if (!device) return noDevice(hub, args.device, "get_location_history");
@@ -591,6 +804,15 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     const latestStart = Math.max(range.from, ...visits.map((v) => v.arrival ?? v.departure ?? 0));
     const nextVisit = visits.some((v) => v.departure === null) ? store.visitAfter(device.id, latestStart) : undefined;
     const timeline = buildTimeline({ points, visits, before, nextVisit, from: range.from, to: range.to, now });
+    // Stays at a saved place get its name ("Home"), keeping the looked-up name as the address.
+    for (const entry of timeline) {
+      if (entry.kind !== "stay") continue;
+      const place = (device.places ?? []).find((p) => distanceMeters({ latitude: entry.lat, longitude: entry.lon }, p) <= p.radius + Math.min(entry.accuracy ?? 0, 100));
+      if (place) {
+        entry.address ??= entry.name;
+        entry.name = place.name;
+      }
+    }
     const end = Math.min(range.to, now);
     const MAX_ENTRIES = 300;
     const entries = describeTimeline(timeline.slice(-MAX_ENTRIES), timeZone, end);
@@ -600,7 +822,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config) {
     const maxPoints = Math.min(Math.max(Math.round(Number(args.max_points ?? 300)) || 300, 2), 2000);
 
     const notes: string[] = [
-      "Recorded from the iPhone's low-power location updates: a point about every 500 m of movement (at most every few minutes) and on arriving at or leaving a place. Few points while the user stays put is normal; journey distances join the points with straight lines, so real routes are longer.",
+      "Recorded from the iPhone's low-power location updates: a point every few hundred metres of movement (about once a minute in a car, from a geofence that moves with the user) and on arriving at or leaving a place. Few points while the user stays put is normal; journey distances join the points with straight lines, so real routes are a little longer.",
     ];
     if (!recording) notes.push(`Recording is off on ${device.name} right now; this is what was recorded before it was turned off.`);
     if (stats.firstAt !== undefined && range.from < stats.firstAt) notes.push(`The history starts at ${time(stats.firstAt)}; nothing was recorded before that.`);

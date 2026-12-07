@@ -5,6 +5,7 @@ import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 import { distanceMeters } from "./geo";
 import type { LocationHistory } from "./history";
+import { sanitizePlaces, type PlaceTriggers, type SavedPlace } from "./places";
 
 export { distanceMeters };
 
@@ -39,6 +40,8 @@ export interface DeviceRecord {
   toolsets?: DeviceToolset[];
   /** How the phone's history recording is doing (reported in hello), for list_devices and debugging. */
   history?: DeviceHistoryStatus;
+  /** Places the owner saved in the app (Home, Work…); the phone keeps a geofence on each. */
+  places?: SavedPlace[];
   lastSeenAt: string;
 }
 
@@ -49,6 +52,10 @@ export interface DeviceHistoryStatus {
   significantChanges?: boolean;
   /** Points and visits waiting on the phone to be uploaded. */
   pending?: number;
+  /** Saved places with a geofence registered with iOS. */
+  placesMonitored?: number;
+  /** The moving geofence that wakes the phone every few hundred metres is registered. */
+  leash?: boolean;
   lastEventAt?: string;
   lastUploadAt?: string;
   lastError?: string;
@@ -61,6 +68,9 @@ const LEGACY_IPHONE_CAPABILITIES = new Set([
   "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity",
   "get_steps", "get_device_status", "get_location_history",
 ]);
+
+/** Tools served from the server's own records about a phone: any iPhone build can be asked. */
+export const PLACE_TOOLS = ["list_places", "create_place_trigger", "cancel_place_trigger", "test_place_trigger"];
 
 export interface LocationFix {
   latitude: number;
@@ -165,6 +175,7 @@ export class DeviceHub {
     dataDir: string,
     private apns: Apns | null,
     readonly history: LocationHistory | null = null,
+    readonly triggers: PlaceTriggers | null = null,
   ) {
     this.statePath = join(dataDir, "state.json");
     this.load();
@@ -201,6 +212,10 @@ export class DeviceHub {
 
   // MARK: Queries
 
+  device(deviceId: string): DeviceRecord | undefined {
+    return this.devices.get(deviceId);
+  }
+
   isConnected(deviceId: string): boolean {
     return this.sockets.has(deviceId);
   }
@@ -220,6 +235,7 @@ export class DeviceHub {
 
   /** Finds a device by id or (partial, case-insensitive) name. Defaults to the most recently seen device. */
   supports(device: DeviceRecord, capability: string): boolean {
+    if (PLACE_TOOLS.includes(capability)) return device.platform !== "macOS";
     if (device.capabilities) return device.capabilities.includes(capability);
     return device.platform !== "macOS" && LEGACY_IPHONE_CAPABILITIES.has(capability);
   }
@@ -269,6 +285,12 @@ export class DeviceHub {
         const deviceId = this.deviceIdFor(message, socket);
         if (!deviceId) return { ok: false, error: "Unknown device" };
         return this.recordVisit(deviceId, message.visit);
+      }
+      case "place": {
+        const deviceId = this.deviceIdFor(message, socket);
+        if (!deviceId) return { ok: false, error: "Unknown device" };
+        if (!this.triggers) return { ok: true, result: "ignored" };
+        return this.triggers.handleEvent(deviceId, message);
       }
       case "location_error": {
         if (message.requestId) {
@@ -331,6 +353,8 @@ export class DeviceHub {
       // A device that sends the field states its toolsets (an empty list removes them); older builds don't send it.
       toolsets: "toolsets" in message ? sanitizeToolsets(message.toolsets) : existing?.toolsets,
       history: message.history && typeof message.history === "object" ? sanitizeHistoryStatus(message.history) : existing?.history,
+      // A build that sends the field states its places (an empty list removes them).
+      places: "places" in message ? sanitizePlaces(message.places) : existing?.places,
       permissions: { ...existing?.permissions, ...message.permissions },
       push: message.push?.token
         ? { token: String(message.push.token), environment: message.push.environment === "production" ? "production" : "sandbox" }
@@ -791,6 +815,8 @@ function sanitizeHistoryStatus(raw: any): DeviceHistoryStatus {
     visitsMonitoring: bool(raw.visitsMonitoring),
     significantChanges: bool(raw.significantChanges),
     pending: typeof raw.pending === "number" && raw.pending >= 0 ? Math.round(raw.pending) : undefined,
+    placesMonitored: typeof raw.placesMonitored === "number" && raw.placesMonitored >= 0 ? Math.round(raw.placesMonitored) : undefined,
+    leash: bool(raw.leash),
     lastEventAt: string(raw.lastEventAt),
     lastUploadAt: string(raw.lastUploadAt),
     lastError: string(raw.lastError),

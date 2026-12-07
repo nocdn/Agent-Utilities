@@ -5,13 +5,32 @@ import { DeviceHub, type DeviceSocketData } from "./devices";
 import { FileShelf } from "./files";
 import { LocationHistory } from "./history";
 import { createMcpHandler } from "./mcp";
+import { PlaceTriggers } from "./places";
 
 const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
 const history = LocationHistory.open(config.dataDir, config.historyRetentionDays);
-history.prune();
-setInterval(() => history.prune(), 6 * 3600_000);
-const hub = new DeviceHub(config.dataDir, apns, history);
+const triggers = PlaceTriggers.open(config.dataDir, config.events);
+const prune = () => {
+  history.prune();
+  triggers.prune();
+};
+prune();
+setInterval(prune, 6 * 3600_000);
+const hub = new DeviceHub(config.dataDir, apns, history, triggers);
+triggers.attach({
+  device: (id) => {
+    const device = hub.device(id);
+    return device && { name: device.name, timeZone: device.timeZone, places: device.places ?? [] };
+  },
+  notify: async (id, title, body) => {
+    const device = hub.device(id);
+    if (!device) return false;
+    const result = await hub.sendNotification(device, { title, body, interruptionLevel: "time_sensitive", thread: "place-triggers", sender: "Agent Utilities" });
+    return result.ok;
+  },
+});
+triggers.start();
 const handleMcp = createMcpHandler(hub, config);
 const shelf = new FileShelf(config.dataDir);
 setInterval(() => shelf.sweep(), 3600_000);
@@ -168,4 +187,11 @@ console.log(`Agent Utilities listening on http://${server.hostname}:${server.por
 console.log(`  MCP endpoint:   http://<host>:${server.port}/mcp`);
 console.log(`  Auth token:     ${config.authToken} (${tokenNote})`);
 console.log(`  History:        ${config.dataDir}/history.sqlite (${config.historyRetentionDays > 0 ? `${config.historyRetentionDays} days` : "kept forever"})`);
+console.log(
+  `  Place triggers: ${
+    triggers.configured
+      ? `events go to ${new URL(config.events.webhookUrl!).origin} as ${config.events.eventName}`
+      : "off (set EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET)"
+  }`,
+);
 console.log(`  Push wake-ups:  ${apns ? `APNs enabled (topic ${apns.topic})` : "disabled (set APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY or APNS_KEY_PATH)"}`);
