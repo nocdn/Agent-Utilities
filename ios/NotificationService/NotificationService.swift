@@ -54,6 +54,10 @@ final class NotificationService: UNNotificationServiceExtension {
             DiagnosticsLog.log("agent message “\(original.title)”")
             return await CommunicationStyle.apply(to: original, sender: sender)
 
+        case "media_proxy":
+            DiagnosticsLog.log("download proxy invitation")
+            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .download)
+
         case "command":
             let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
             if let outcome = await runCommand(info) {

@@ -71,7 +71,7 @@ const unauthorized = () =>
     { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="agent-utilities"' } },
   );
 
-const server = Bun.serve<DeviceSocketData & { proxyDevice?: string }>({
+const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: string }>({
   port: config.port,
   hostname: config.host,
   // Tool calls can wait up to two minutes for the phone.
@@ -122,7 +122,10 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string }>({
       case "/device/media-proxy": {
         const id = url.searchParams.get("device");
         if (!phoneProxy || !id || hub.device(id)?.platform !== "iOS") return new Response("iPhone proxy unavailable", { status: 403 });
-        if (server.upgrade(req, { data: { proxyDevice: id } })) return undefined;
+        const jobId = url.searchParams.get("job");
+        const job = jobId && media?.get(jobId);
+        if (jobId && (!job || job.finished !== null)) return new Response("Download no longer needs a proxy", { status: 410 });
+        if (server.upgrade(req, { data: { proxyDevice: id, proxyJob: jobId ?? undefined } })) return undefined;
         return new Response("Expected a WebSocket upgrade", { status: 426 });
       }
 
@@ -202,6 +205,37 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string }>({
     },
   },
 });
+
+if (media && phoneProxy) {
+  let notifying = false;
+  setInterval(async () => {
+    phoneProxy.finishCompletedJob(id => {
+      const job = media.get(id);
+      return !job || job.finished !== null;
+    });
+    if (notifying) return;
+    const id = media.pendingPhonePrompt();
+    const phone = id && hub.find(undefined, "send_notification");
+    if (!id || !phone) return;
+    notifying = true;
+    try {
+      const result = await hub.sendNotification(phone, {
+        title: "Download waiting",
+        subtitle: "Tap to start using this iPhone’s connection",
+        body: "",
+        sender: "Download waiting",
+        thread: "media-proxy",
+        mediaJobId: id,
+      });
+      media.phonePromptResult(id, result.ok);
+    } catch (error) {
+      media.phonePromptResult(id, false);
+      console.error("[media] Couldn't notify the iPhone:", (error as Error).message);
+    } finally {
+      notifying = false;
+    }
+  }, 3000);
+}
 
 const tokenNote =
   config.authTokenSource === "env"

@@ -1,7 +1,7 @@
 import { createServer, type Socket } from "node:net";
 import type { ServerWebSocket } from "bun";
 
-type Phone = ServerWebSocket<{ proxyDevice?: string }>;
+type Phone = ServerWebSocket<{ proxyDevice?: string; proxyJob?: string }>;
 interface Channel {
   id: number;
   socket: Socket;
@@ -28,6 +28,15 @@ export class PhoneProxy {
   connect(phone: Phone) {
     this.phone?.close(4000, "Replaced by the active iPhone");
     this.phone = phone;
+  }
+
+  finishCompletedJob(isFinished: (id: string) => boolean) {
+    const ws = this.phone;
+    const id = ws?.data.proxyJob;
+    if (ws && id && isFinished(id)) {
+      ws.sendText(JSON.stringify({ type: "finished", id: 0 }));
+      this.disconnect(ws);
+    }
   }
 
   disconnect(phone: Phone) {
@@ -85,6 +94,13 @@ export class PhoneProxy {
       if (split < 0 && header.length <= 32768) return;
       if (split < 0 || split > 32768) { socket.end(FAILED); return; }
       const [request, ...headers] = header.subarray(0, split).toString("latin1").split("\r\n");
+      const auth = headers.find(line => /^proxy-authorization: basic /i.test(line));
+      const authorization = auth ? Buffer.from(auth.split(" ").pop()!, "base64").toString() : "";
+      if (device.data.proxyJob && authorization !== device.data.proxyJob + ":proxy") {
+        socket.end(FAILED);
+        return;
+      }
+
       const match = /^(CONNECT|GET|HEAD) (\S+) HTTP\/1\.[01]$/.exec(request ?? "");
       const connect = match?.[1] === "CONNECT";
       const url = match ? URL.parse(connect ? "http://" + match[2] : match[2]!) : null;

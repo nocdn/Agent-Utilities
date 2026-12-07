@@ -4,20 +4,26 @@ import UserNotifications
 /// Turns a notification into an iOS communication notification: the round bell avatar on the left with the
 /// app icon as a small badge, like a message from a person in Signal or Messages.
 enum CommunicationStyle {
-    /// The avatar (pastel purple circle with a darker purple bell, `design/avatar/bell.svg`).
-    private static let image: INImage? = Bundle.main.url(forResource: "bell", withExtension: "png")
-        .flatMap { try? Data(contentsOf: $0) }
-        .map { INImage(imageData: $0) }
+    /// Avatars are bundled in both the application and its notification extension.
+    enum Avatar: String { case bell, download }
 
-    static func apply(to content: UNNotificationContent, sender name: String) async -> UNNotificationContent {
+    private static func load(_ avatar: Avatar) -> INImage? {
+        Bundle.main.url(forResource: avatar.rawValue, withExtension: "png")
+            .flatMap { try? Data(contentsOf: $0) }
+            .map { INImage(imageData: $0) }
+    }
+
+    static func apply(to content: UNNotificationContent, sender name: String, avatar: Avatar = .bell) async -> UNNotificationContent {
         let displayName = name.isEmpty ? "Agent" : name
+        let image = load(avatar)
+        let identifier = (avatar == .bell ? "agent:" : "download:") + displayName
         let sender = INPerson(
-            personHandle: INPersonHandle(value: "agent:\(displayName)", type: .unknown),
+            personHandle: INPersonHandle(value: identifier, type: .unknown),
             nameComponents: nil,
             displayName: displayName,
             image: image,
             contactIdentifier: nil,
-            customIdentifier: "agent:\(displayName)"
+            customIdentifier: identifier
         )
         let conversation = content.threadIdentifier.isEmpty ? "agent" : content.threadIdentifier
         let intent = INSendMessageIntent(

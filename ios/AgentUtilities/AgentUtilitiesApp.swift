@@ -13,10 +13,12 @@ struct AgentUtilitiesApp: App {
                 .onOpenURL { url in
                     if AppSettings.applyConfigurationURL(url) {
                         AgentConnection.shared.configurationChanged()
+                        MediaProxy.shared.refresh()
                     }
                 }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            MediaProxy.shared.setForeground(phase == .active, background: phase == .background)
             if phase == .active {
                 LocationService.shared.applyMode()
                 Task { await AgentConnection.shared.wake() }
@@ -137,6 +139,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "agent_message":
             // Show the full message in a sheet (with its link, if the agent attached one).
             AgentMessageCenter.shared.message = AgentMessage(response.notification)
+        case "media_proxy":
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+               let id = userInfo["media_job_id"] as? String {
+                MediaProxy.shared.accept(job: id)
+            }
         case "location_request":
             await AgentConnection.shared.wake()
         case "command":

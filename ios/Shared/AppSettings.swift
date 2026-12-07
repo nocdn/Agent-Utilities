@@ -7,6 +7,7 @@ enum SettingsKey {
     static let backgroundEnabled = "backgroundUpdatesEnabled"
     /// Keep a location history (visits and significant-change points) on the server. Needs background updates.
     static let historyEnabled = "locationHistoryEnabled"
+    static let mediaProxyEnabled = "mediaProxyEnabled"
     static let notifyOnRequest = "notifyOnRequest"
     static let serverURL = "serverURL"
     static let authToken = "authToken"

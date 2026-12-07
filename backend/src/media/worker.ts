@@ -23,14 +23,14 @@ const MIME: Record<string, string> = {
   ogg: "audio/ogg", aiff: "audio/aiff", mka: "audio/x-matroska",
 };
 
-async function reachable(socket: string) {
+async function reachable(socket: string, job?: string) {
   // A proxy probe exercises DNS, the tunnel, and HTTPS without accessing a media site.
   return new Promise<boolean>((resolve) => {
     const link = createConnection(socket);
     link.setTimeout(3500);
     let data = "";
     function finish(ok: boolean) { link.destroy(); resolve(ok); }
-    link.once("connect", () => link.write("CONNECT www.cloudflare.com:443 HTTP/1.1\r\nHost: www.cloudflare.com:443\r\n\r\n"));
+    link.once("connect", () => link.write("CONNECT www.cloudflare.com:443 HTTP/1.1\r\nHost: www.cloudflare.com:443\r\n" + (job ? "Proxy-Authorization: Basic " + Buffer.from(job + ":proxy").toString("base64") + "\r\n" : "") + "\r\n"));
     link.on("data", (bytes) => {
       data += bytes.toString("ascii");
       if (data.includes("\r\n") || data.length > 256) finish(/^HTTP\/1\.[01] 200 /.test(data));
@@ -43,7 +43,7 @@ async function reachable(socket: string) {
 
 async function download(job: MediaJob, port: number, work: string, signal: AbortSignal) {
   const options = JSON.parse(job.options) as MediaOptions;
-  const proxy = "http://127.0.0.1:" + port;
+  const proxy = "http://" + (port === phone.port ? job.id + ":proxy@" : "") + "127.0.0.1:" + port;
   const args = [
     "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--proxy", proxy,
     "--js-runtimes", "deno", "--socket-timeout", "20", "--retries", "3",
@@ -142,8 +142,12 @@ while (true) {
   }
   const job = jobs.next();
   if (!job) { await Bun.sleep(1000); continue; }
-  const route = await reachable(airSocket) ? air : await reachable(phoneSocket) ? phone : undefined;
-  if (!route) { await Bun.sleep(3000); continue; }
+  const route = await reachable(airSocket) ? air : await reachable(phoneSocket, job.id) ? phone : undefined;
+  if (!route) {
+    jobs.waitingForPhone(job.id);
+    await Bun.sleep(3000);
+    continue;
+  }
   async function attempt(selected: typeof routes[number]) {
     jobs.begin(job!.id, selected.name);
     await run(job!, selected);
@@ -152,8 +156,13 @@ while (true) {
     await attempt(route);
   } catch (error) {
     try {
-      if (route.name !== "macbook_air" || await reachable(airSocket) || !await reachable(phoneSocket)) throw error;
-      await attempt(phone);
+      if (route === air && !await reachable(airSocket)) {
+        if (await reachable(phoneSocket, job.id)) await attempt(phone);
+        else jobs.requeueForPhone(job.id);
+      } else if (route === phone && !await reachable(phoneSocket, job.id)) {
+        // The owner may have switched away from the app. Keep the same job available.
+        jobs.requeueForPhone(job.id);
+      } else throw error;
     } catch (failure) {
       jobs.fail(job.id, failure instanceof Error ? failure.message : "The download failed.");
       await rm(jobs.workDir(job.id), { force: true, recursive: true });

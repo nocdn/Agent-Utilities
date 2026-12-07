@@ -107,6 +107,7 @@ export interface AgentNotification {
   title: string;
   body: string;
   subtitle?: string;
+  mediaJobId?: string;
   /** passive | active | time_sensitive */
   interruptionLevel?: "passive" | "active" | "time_sensitive";
   sound?: boolean;
@@ -800,14 +801,15 @@ export class DeviceHub {
         "thread-id": notification.thread ?? "agent-messages",
         "relevance-score": level === "time_sensitive" ? 1 : 0.5,
       },
-      kind: "agent_message",
+      kind: notification.mediaJobId ? "media_proxy" : "agent_message",
+      media_job_id: notification.mediaJobId,
       sender: notification.sender,
       url: notification.url,
     };
     const result = await this.apns.send(device.push.token, device.push.environment, JSON.parse(JSON.stringify(payload)), {
       pushType: "alert",
       priority: level === "passive" ? 5 : 10,
-      ttlSeconds: 24 * 60 * 60,
+      ttlSeconds: notification.mediaJobId ? 2 * 60 * 60 : 24 * 60 * 60,
     });
     log(`notification to ${device.name}: ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
     this.handleFailedPush(device, result);

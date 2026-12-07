@@ -1,0 +1,11 @@
+[Unit]
+Description=Agent Utilities bridge to the Air reverse SSH tunnel
+Requires=agent-utilities-media-proxy.socket
+After=agent-utilities-media-proxy.socket
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=60s 127.0.0.1:14871
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

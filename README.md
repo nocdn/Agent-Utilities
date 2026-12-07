@@ -239,3 +239,7 @@ For the fastest iCloud delivery to a Mac that mostly sits idle:
   - `list_devices` reports Chrome's state (`features.browser`: installed, version, profile, connected, pairing and the next step for the user).
   - Some MCP clients cache the tool list: after turning Control Chrome on, refresh the server there (in Executor, open the Agent Utilities app page).
 - **Messages**, read-only (`list_chats`, `search_messages`, `get_chat_messages`, `get_message`, `list_message_attachments`, `get_unread_messages`, `get_message_stats`): conversations with participants resolved to contact names; search with filters for person (name, number, email or `me`), conversation, direction, dates, service, group chats, attachments and read state, plus surrounding context; transcripts with paging; tapbacks summarised on the messages they react to; reply threads, edits and unsends; attachment paths; statistics by contact, conversation, day, week, month, year, weekday, hour or service. Coverage is whatever history is synced to the Mac.
+
+## Media downloads
+
+Enable the media Compose overlay to expose `download_media` and `get_media_download`. Agents can select video, audio, or both, choose codecs and containers, clip a segment, and get a direct HTTPS link from the VPS. Source traffic uses the MacBook Air or the iPhone fallback. See the [deployment and proxy setup](ops/media/README.md).

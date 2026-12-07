@@ -63,6 +63,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.backgroundEnabled, store: AppSettings.defaults) private var backgroundEnabled = false
     @AppStorage(SettingsKey.historyEnabled, store: AppSettings.defaults) private var historySwitch = true
     @AppStorage(SettingsKey.notifyOnRequest, store: AppSettings.defaults) private var notifyOnRequest = false
+    @AppStorage(SettingsKey.mediaProxyEnabled, store: AppSettings.defaults) private var mediaProxyEnabled = false
+    @ObservedObject private var mediaProxy = MediaProxy.shared
     @AppStorage(SettingsKey.serverURL, store: AppSettings.defaults) private var serverURL = ""
     @AppStorage(SettingsKey.authToken, store: AppSettings.defaults) private var authToken = ""
     @AppStorage(SettingsKey.remindersEnabled, store: AppSettings.defaults) private var remindersEnabled = true
@@ -210,6 +212,18 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle(isOn: $mediaProxyEnabled) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Allow this iPhone as a download proxy")
+                            Text("Use this iPhone’s internet connection if the MacBook Air is unavailable. Keep Agent Utilities open. Downloads may use cellular data.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if mediaProxyEnabled { LabeledContent("Download proxy", value: mediaProxy.status) }
+                }
+
+                Section {
                     TextField("https://agents.example.com", text: $serverURL)
                         .keyboardType(.URL)
                         .textContentType(.URL)
@@ -333,8 +347,15 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await permissions.refresh() }
             }
-            .onChange(of: serverURL) { _, _ in AgentConnection.shared.configurationChanged() }
-            .onChange(of: authToken) { _, _ in AgentConnection.shared.configurationChanged() }
+            .onChange(of: mediaProxyEnabled) { _, _ in MediaProxy.shared.refresh() }
+            .onChange(of: serverURL) { _, _ in
+                AgentConnection.shared.configurationChanged()
+                MediaProxy.shared.refresh()
+            }
+            .onChange(of: authToken) { _, _ in
+                AgentConnection.shared.configurationChanged()
+                MediaProxy.shared.refresh()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {

@@ -1,0 +1,9 @@
+[Unit]
+Description=Agent Utilities residential media proxy socket
+[Socket]
+ListenStream=/var/lib/agent-utilities/media-proxy/proxy.sock
+SocketMode=0660
+SocketGroup=1000
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

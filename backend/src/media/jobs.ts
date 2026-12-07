@@ -41,6 +41,9 @@ export class MediaJobs {
         finished INTEGER, progress REAL, asset TEXT, error TEXT, route TEXT
       );
       CREATE INDEX IF NOT EXISTS media_queue ON media_jobs(state,created);
+      CREATE TABLE IF NOT EXISTS media_fallback(
+        id TEXT PRIMARY KEY, checked INTEGER NOT NULL, prompted INTEGER, retry INTEGER
+      );
     `);
   }
 
@@ -71,6 +74,34 @@ export class MediaJobs {
     return this.db.query<MediaJob, []>("SELECT * FROM media_jobs WHERE state='queued' ORDER BY created LIMIT 1").get();
   }
 
+  waitingForPhone(id: string) {
+    this.db.run(`
+      INSERT INTO media_fallback(id,checked) VALUES(?,?)
+      ON CONFLICT(id) DO UPDATE SET checked=excluded.checked
+    `, [id, Date.now()]);
+  }
+
+  pendingPhonePrompt(): string | undefined {
+    const now = Date.now();
+    return this.db.query<{ id: string }, [number, number, number]>(`
+      SELECT f.id FROM media_fallback f JOIN media_jobs j ON f.id=j.id
+      WHERE j.state='queued' AND f.checked>? AND coalesce(f.retry,0)<=? AND f.prompted IS NULL
+        AND NOT EXISTS (SELECT 1 FROM media_fallback WHERE prompted>?)
+      ORDER BY j.created LIMIT 1
+    `).get(now - 12_000, now, now - 45_000)?.id;
+  }
+
+  phonePromptResult(id: string, delivered: boolean) {
+    this.db.run(delivered ? "UPDATE media_fallback SET prompted=? WHERE id=?" : "UPDATE media_fallback SET retry=? WHERE id=?",
+      [Date.now() + (delivered ? 0 : 60_000), id]);
+  }
+
+  requeueForPhone(id: string) {
+    this.db.run("UPDATE media_jobs SET state='queued', progress=NULL, route=NULL WHERE id=? AND finished IS NULL", [id]);
+    this.waitingForPhone(id);
+    this.db.run("UPDATE media_fallback SET prompted=NULL,retry=? WHERE id=?", [Date.now() + 45_000, id]);
+  }
+
   begin(id: string, route: string) {
     this.db.run("UPDATE media_jobs SET state='downloading', route=?, progress=NULL WHERE id=? AND finished IS NULL", [route, id]);
   }
@@ -97,6 +128,8 @@ export class MediaJobs {
       "UPDATE media_jobs SET state='failed', finished=?, error=? WHERE state='queued' AND created<?",
       [now, "No residential proxy picked up the job within two hours. Try again with the Air online or the iPhone proxy open.", now - MAX_QUEUED_MS],
     );
+    this.db.run("DELETE FROM media_fallback WHERE id NOT IN (SELECT id FROM media_jobs WHERE finished IS NULL) AND coalesce(prompted,checked)<?",
+      [now - 60_000]);
     this.db.run("DELETE FROM media_jobs WHERE state='failed' AND finished<=?", [now - RETENTION_MS]);
     const files = this.db.query<MediaJob, []>("SELECT * FROM media_jobs WHERE state='done' ORDER BY finished DESC").all();
     let kept = 0;
@@ -133,7 +166,11 @@ export class MediaJobs {
     return {
       job_id: job.id, status: job.state, stage_progress_percent: job.progress, proxy: job.route,
       mode: options.mode, container: options.container,
-      ...(job.state === "queued" && { message: "Waiting for the worker and an available residential proxy." }),
+      ...(job.state === "queued" && {
+        message: (this.db.query<{ checked: number }, [string]>("SELECT checked FROM media_fallback WHERE id=?").get(job.id)?.checked ?? 0) > Date.now() - 12_000
+          ? "The Air is unavailable. Agent Utilities can prompt the owner to open the iPhone and resume this download."
+          : "Waiting for the worker and an available residential proxy.",
+      }),
       ...(job.error && { code: "download_failed", message: job.error }),
       ...(asset && {
         filename: asset.name, bytes: asset.size, mime_type: asset.mime,
