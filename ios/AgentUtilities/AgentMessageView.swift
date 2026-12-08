@@ -131,6 +131,7 @@ struct AgentMessageView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .glassEffect(.regular, in: .capsule)
+            .offset(x: -1)
         } else if prompt.isExpired {
             Text("These options have expired.")
                 .font(.callout)
@@ -165,6 +166,7 @@ struct AgentMessageView: View {
                     }
                 }
             }
+            .offset(x: -1)
         }
     }
 
