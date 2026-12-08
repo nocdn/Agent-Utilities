@@ -12,11 +12,13 @@
 		3548324B355768C8C7120597 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
 		3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7206A0A28DA5C1B59ED854AB /* Notifier.swift */; };
+		4AFBC696AF99A04138A33C89 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 600D2778736E2BF9493E33BD /* UserNotifications.framework */; };
 		4FC2DD4EA5ACB7511CDF5285 /* AgentUtilitiesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */; };
 		5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		5E33CB208820BDD7CF87CC56 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		6ECE078625D8E8FEDD830C3E /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */; };
 		7430DAD4EC4FE62608E6D885 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
 		7537564726767B8AB4F4AEC7 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
@@ -80,9 +82,11 @@
 		00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunicationStyle.swift; sourceTree = "<group>"; };
 		029C54D40461B5AB0C764029 /* bell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = bell.png; sourceTree = "<group>"; };
 		1331D233D25B2897638EF23C /* AgentMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMessageView.swift; sourceTree = "<group>"; };
+		13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
 		3235468ED4AC307D489D954C /* NotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandExecutor.swift; sourceTree = "<group>"; };
 		47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		600D2778736E2BF9493E33BD /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
 		607C6A2E47322A091C0188D8 /* PlacesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesStore.swift; sourceTree = "<group>"; };
 		61DAD243F12931FC61D37C6B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentUtilitiesApp.swift; sourceTree = "<group>"; };
@@ -109,6 +113,18 @@
 		FFBBADEDBC4ED9CD30A2B3E7 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		68A963ECEFE6810513A6CEF8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4AFBC696AF99A04138A33C89 /* UserNotifications.framework in Frameworks */,
+				6ECE078625D8E8FEDD830C3E /* UserNotificationsUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		00B0F90B2620858716DB30F2 /* Products */ = {
 			isa = PBXGroup;
@@ -127,6 +143,7 @@
 				44E9B081276BD04181FAF442 /* NotificationContent */,
 				9ACEAE95EB7D04247B7FB67F /* NotificationService */,
 				A2F528A684FC3093A97B388F /* Shared */,
+				5ACA4A024F09CF537811DBB5 /* Frameworks */,
 				00B0F90B2620858716DB30F2 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -159,6 +176,15 @@
 				607C6A2E47322A091C0188D8 /* PlacesStore.swift */,
 			);
 			path = AgentUtilities;
+			sourceTree = "<group>";
+		};
+		5ACA4A024F09CF537811DBB5 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				600D2778736E2BF9493E33BD /* UserNotifications.framework */,
+				13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		9ACEAE95EB7D04247B7FB67F /* NotificationService */ = {
@@ -215,6 +241,7 @@
 			buildConfigurationList = 8031035AE3D400916F65B8D8 /* Build configuration list for PBXNativeTarget "NotificationContent" */;
 			buildPhases = (
 				C5DE0410EA893387FA1574E2 /* Sources */,
+				68A963ECEFE6810513A6CEF8 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -404,6 +431,10 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_framework,UserNotificationsUI",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.NotificationContent";
 				PRODUCT_NAME = NotificationContent;
 				SDKROOT = iphoneos;
@@ -584,6 +615,10 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_framework,UserNotificationsUI",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.NotificationContent";
 				PRODUCT_NAME = NotificationContent;

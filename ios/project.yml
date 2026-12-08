@@ -117,6 +117,9 @@ targets:
       - Shared/DeviceAPI.swift
       - Shared/DiagnosticsLog.swift
       - Shared/NotificationPrompt.swift
+    dependencies:
+      - sdk: UserNotifications.framework
+      - sdk: UserNotificationsUI.framework
     entitlements:
       path: NotificationContent/NotificationContent.entitlements
       properties:
@@ -141,3 +144,6 @@ targets:
         PRODUCT_NAME: NotificationContent
         PRODUCT_BUNDLE_IDENTIFIER: bartoszbak.org.agent-utilities.NotificationContent
         TARGETED_DEVICE_FAMILY: "1,2"
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - -Wl,-needed_framework,UserNotificationsUI
