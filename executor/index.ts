@@ -19,10 +19,12 @@ import { always } from "apps/operations/approval"
 const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
-  "interactive notifications with 2–10 choices, steps, motion, device status) and their MacBook at home (Apple " +
-  "Notes, Messages, and a real Chrome browser through the browser_* tools). Interactive notifications: pass options (2–10 choices) " +
-  "to send_notification to show native action buttons in the iOS notification's long-press menu (and in the app sheet). It waits " +
-  "up to wait_seconds (0–20s, default 15s; pass 0 to subscribe right away) for a quick reply; if still pending, subscribe to this app's notification.responded event with " +
+  "notifications (optionally interactive with 2–10 choices), steps, motion, device status) and their MacBook at home (Apple " +
+  "Notes, Messages, and a real Chrome browser through the browser_* tools). Notifications: prefer plain notifications without " +
+  "options by default. Only attach options (2–10 choices) to send_notification when you genuinely need a decision or confirmation " +
+  "from the user (for example an approval or a choice that determines what you do next); they appear as native buttons in the iOS " +
+  "notification's long-press menu (and in the app sheet). When options are attached, it waits up to wait_seconds (0–20s, default 15s; " +
+  "pass 0 to subscribe right away) for a quick reply; if still pending, subscribe to this app's notification.responded event with " +
   "filter prompt = prompt_id (then call get_notification_response once with wait_seconds = 0 in case they answered immediately), or " +
   "poll with get_notification_response. Download videos or audio with download_media, " +
   "then call get_media_download with its job_id until it returns a direct file URL. Place triggers: to act when the " +
