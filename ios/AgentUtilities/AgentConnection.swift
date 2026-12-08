@@ -110,6 +110,7 @@ final class AgentConnection: NSObject, ObservableObject {
         await sendStatus()
         await answerPendingRequests()
         await LocationHistoryRecorder.shared.flush()
+        await PromptResponseStore.flushPending()
         await CommandExecutor.clearReadNotifications()
     }
 
@@ -189,6 +190,7 @@ final class AgentConnection: NSObject, ObservableObject {
         Task {
             await sendStatus()
             await LocationHistoryRecorder.shared.flush()
+            await PromptResponseStore.flushPending()
         }
         pingTask?.cancel()
         pingTask = Task {
@@ -495,6 +497,18 @@ final class AgentConnection: NSObject, ObservableObject {
             await send(["type": "location", "source": "update", "location": serialize(location)])
             if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) }
         }
+    }
+
+    /// Submits the user's answer (or dismissal) to an interactive notification prompt over HTTP,
+    /// keeping it durably queued in the App Group container if the network is temporarily unavailable.
+    @discardableResult
+    func submitPromptResponse(promptId: String, action: String, optionId: String?, label: String?) async -> Bool {
+        let application = UIApplication.shared
+        let backgroundTask = application.beginBackgroundTask(withName: "PromptResponse")
+        defer { if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) } }
+        PromptResponseStore.record(promptId: promptId, action: action, optionId: optionId, label: label)
+        Notifier.clearPromptNotification(promptId)
+        return await PromptResponseStore.deliver(promptId, attempts: 3)
     }
 
     /// Sends the current location without an agent asking (Settings → Send Location Now).

@@ -15,6 +15,18 @@ import {
   type PlaceTrigger,
   type SavedPlace,
 } from "./places";
+import {
+  DEFAULT_PROMPT_EXPIRES_MINUTES,
+  DEFAULT_WAIT_SECONDS,
+  MAX_OPTION_LABEL,
+  MAX_PROMPT_EXPIRES_MINUTES,
+  MAX_PROMPT_OPTIONS,
+  MAX_WAIT_SECONDS,
+  MIN_PROMPT_EXPIRES_MINUTES,
+  MIN_PROMPT_OPTIONS,
+  parsePromptOptions,
+  type NotificationPrompt,
+} from "./prompts";
 import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
@@ -40,7 +52,7 @@ Use get_current_location when you need to know where the user is right now — i
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
 Use get_location_history for where the user has been: places they stayed (with arrival and departure times) and journeys between them, for a ready-made range (last_hour, today, yesterday, last_7_days…), a number of hours or days back, or start/end. It reads the server's record and never wakes the phone.
 Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For somewhere that isn't a saved place ("when I get to Chelmsford station"), look it up with find_location first and pass the chosen result's location id. Be certain it's the place the user means: if more than one result could fit, or the request is vague, ask the user to choose and wait for their answer; never guess. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
-Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed.
+Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed. Pass options (2 to 10 choices) to let the user pick an answer right from the notification's long-press menu (or by tapping the notification): send_notification waits up to wait_seconds (default 30s) for a quick reply, and if still pending returns a prompt_id so you can subscribe to the notification.responded event (filtered by prompt) to be woken whenever they respond later, or poll with get_notification_response.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
 Mac tools (run by the Agent Utilities menu bar app on the user's Mac, which must be awake and online):
@@ -665,12 +677,12 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       name: "send_notification",
       title: "Send notification",
       description:
-        "Shows a notification on the user's iPhone, from you. Use it to tell the user something when they're away from the conversation: a finished task, a reminder, an alert. The title is the bold first line; the body can be several sentences (the banner shows about four lines, the rest is visible when expanded). Delivered through Apple Push Notifications, so it arrives even when the app is closed.",
+        `Shows a notification on the user's iPhone, from you. Use it to tell the user something when they're away from the conversation, or pass options (${MIN_PROMPT_OPTIONS} to ${MAX_PROMPT_OPTIONS} choices) to ask them to pick an answer right from the notification's long-press menu (or by tapping it in the app). When options are provided, the call waits up to wait_seconds (default ${DEFAULT_WAIT_SECONDS}s) and returns the user's choice immediately if they answer in time; otherwise it returns status "pending" with a prompt_id so you can subscribe to the notification.responded event (for replies minutes or hours later) or check with get_notification_response. Delivered through Apple Push Notifications, so it arrives even when the app is closed.`,
       inputSchema: {
         type: "object",
         properties: {
           title: { type: "string", description: "Bold first line, e.g. who/what it is from or a short headline. Keep it under ~40 characters." },
-          body: { type: "string", description: "The message text. About four lines fit in the banner; tapping the notification opens the full text in the app, so longer messages are fine." },
+          body: { type: "string", description: "The message text. About four lines fit in the banner; holding or tapping the notification shows the full text and any options." },
           subtitle: { type: "string", description: "Optional second line between title and body." },
           interruption_level: {
             type: "string",
@@ -679,33 +691,75 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
               "passive: silent, no banner when the screen is on. active (default): normal banner and sound. time_sensitive: breaks through Focus modes and stays on the Lock Screen longer; use only for things that really need attention now.",
           },
           sound: { type: "boolean", description: "Play the notification sound (default true; ignored for passive)." },
-          url: { type: "string", description: "Optional link, shown with the message when the user opens it." },
+          url: { type: "string", description: "Optional http(s) link, shown with the message when the user opens it." },
           thread: { type: "string", description: "Optional thread id to group related notifications together." },
+          options: {
+            type: "array",
+            minItems: MIN_PROMPT_OPTIONS,
+            maxItems: MAX_PROMPT_OPTIONS,
+            description:
+              `Optional interactive choices (${MIN_PROMPT_OPTIONS}–${MAX_PROMPT_OPTIONS} items, the iOS expanded notification menu limit) shown when the user holds or taps the notification. Keep labels short and clear (up to ${MAX_OPTION_LABEL} chars).`,
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string", description: `Button text shown to the user (1–${MAX_OPTION_LABEL} characters).` },
+                id: { type: "string", description: "Optional stable identifier returned when chosen (1–32 chars: letters, numbers, '-' or '_'). Defaults to opt_1, opt_2, …" },
+                destructive: { type: "boolean", description: "Highlight the button in red for destructive or irreversible choices. Always requires device unlock." },
+                require_unlock: { type: "boolean", description: "Require Face ID / Touch ID / passcode before firing on a locked screen (defaults to the prompt's require_unlock; always true when destructive)." },
+              },
+              required: ["label"],
+              additionalProperties: false,
+            },
+          },
+          wait_seconds: {
+            type: "number",
+            minimum: 0,
+            maximum: MAX_WAIT_SECONDS,
+            description: `When options are given, how long to wait synchronously for the user's answer before returning status "pending" (0–${MAX_WAIT_SECONDS}, default ${DEFAULT_WAIT_SECONDS}). Pass 0 to return immediately and subscribe to the event.`,
+          },
+          expires_in_minutes: {
+            type: "number",
+            minimum: MIN_PROMPT_EXPIRES_MINUTES,
+            maximum: MAX_PROMPT_EXPIRES_MINUTES,
+            description: `When options are given, how long the choices stay valid (${MIN_PROMPT_EXPIRES_MINUTES}–${MAX_PROMPT_EXPIRES_MINUTES} minutes, default ${DEFAULT_PROMPT_EXPIRES_MINUTES} = 24 hours).`,
+          },
+          require_unlock: {
+            type: "boolean",
+            description: "When options are given, require Face ID / Touch ID / passcode before an option can be triggered from a locked screen (default true).",
+          },
+          note: {
+            type: "string",
+            description: "Optional private context returned back to you in the response and notification.responded event (not shown to the user).",
+          },
           device: deviceProperty,
         },
         required: ["body"],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      run: async (args) => {
-        const device = hub.find(args?.device, "send_notification");
-        if (!device) return noDevice(hub, args?.device, "send_notification");
-        const body = String(args?.body ?? "").trim();
-        if (!body) return jsonResult({ status: "error", code: "invalid", message: "body is required." }, true);
-        const title = String(args?.title ?? "").trim() || "Agent";
-        const result = await hub.sendNotification(device, {
-          title,
-          body,
-          subtitle: args?.subtitle ? String(args.subtitle) : undefined,
-          interruptionLevel: args?.interruption_level,
-          sound: args?.sound,
-          url: args?.url ? String(args.url) : undefined,
-          thread: args?.thread ? String(args.thread) : undefined,
-        });
-        return result.ok
-          ? jsonResult({ status: "ok", device: device.name, message: "Notification delivered to Apple Push Notification service." })
-          : jsonResult({ status: "error", code: "push_failed", device: device.name, message: result.reason ?? `APNs returned ${result.status}` }, true);
+      run: async (args) => sendNotificationTool(args ?? {}),
+    },
+    {
+      name: "get_notification_response",
+      title: "Get notification response",
+      description:
+        `Checks or waits for the user's answer to an interactive notification sent with send_notification. Returns status "answered" (with the chosen option), "dismissed", "expired", or "pending".`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          prompt_id: { type: "string", description: "The prompt_id returned by send_notification." },
+          wait_seconds: {
+            type: "number",
+            minimum: 0,
+            maximum: MAX_WAIT_SECONDS,
+            description: `Seconds to wait for a response if still pending (0–${MAX_WAIT_SECONDS}, default ${DEFAULT_WAIT_SECONDS}). Pass 0 for an instant check.`,
+          },
+        },
+        required: ["prompt_id"],
+        additionalProperties: false,
       },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: async (args) => getNotificationResponseTool(args ?? {}),
     },
     ...commandTools(hub, config, deviceProperty),
   ];
@@ -718,6 +772,174 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         return jsonResult(result, result.status === "error" || result.status === "failed");
       },
     })));
+  }
+
+  function describePrompt(prompt: NotificationPrompt, startedMs?: number): Record<string, unknown> {
+    const device = hub.device(prompt.deviceId);
+    const timeZone = isValidTimeZone(device?.timeZone) ? device!.timeZone! : "UTC";
+    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
+    const webhookAvailable = Boolean(hub.prompts?.webhookConfigured);
+    const eventName = hub.prompts?.eventName;
+    const choice =
+      prompt.status === "answered" && prompt.selectedOptionId && prompt.selectedLabel
+        ? { id: prompt.selectedOptionId, label: prompt.selectedLabel }
+        : undefined;
+    const nextSteps =
+      prompt.status === "pending"
+        ? webhookAvailable && eventName
+          ? `Waiting for the user's choice. Subscribe to ${eventName} with filter prompt = "${prompt.id}" to be woken as soon as they respond (even hours later), then call get_notification_response once with wait_seconds = 0 in case they answered while you were subscribing — or call get_notification_response to wait again.`
+          : `Waiting for the user's choice. Call get_notification_response with prompt_id = "${prompt.id}" to check or wait for their answer.`
+        : undefined;
+    return strip({
+      status: prompt.status,
+      prompt_id: prompt.id,
+      device: device?.name,
+      title: prompt.title,
+      options: prompt.options.map((o) => strip({ id: o.id, label: o.label, destructive: o.destructive || undefined })),
+      choice,
+      note: prompt.note,
+      created_at: time(prompt.createdAt),
+      expires_at: time(prompt.expiresAt),
+      responded_at: time(prompt.respondedAt),
+      response_time_ms:
+        prompt.respondedAt !== undefined && startedMs !== undefined ? Math.max(0, prompt.respondedAt - startedMs) : undefined,
+      subscribe:
+        prompt.status === "pending" && webhookAvailable && eventName
+          ? { event: eventName, filters: { prompt: prompt.id } }
+          : undefined,
+      next_steps: nextSteps,
+    });
+  }
+
+  async function sendNotificationTool(args: Record<string, any>): Promise<ToolResult> {
+    const device = hub.find(args.device, "send_notification");
+    if (!device) return noDevice(hub, args.device, "send_notification");
+    const body = String(args.body ?? "").trim();
+    if (!body) return jsonResult({ status: "error", code: "invalid", message: "body is required." }, true);
+    const title = String(args.title ?? "").trim() || "Agent";
+    const subtitle = args.subtitle ? String(args.subtitle).trim() || undefined : undefined;
+    const thread = args.thread ? String(args.thread).trim() || undefined : undefined;
+
+    let url: string | undefined;
+    if (args.url !== undefined && args.url !== null && String(args.url).trim() !== "") {
+      const candidate = String(args.url).trim();
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return jsonResult({ status: "error", code: "invalid", message: "url must use http:// or https://." }, true);
+        }
+        url = parsed.toString();
+      } catch {
+        return jsonResult({ status: "error", code: "invalid", message: "url must be a valid http(s) URL." }, true);
+      }
+    }
+
+    if (args.options === undefined) {
+      const result = await hub.sendNotification(device, {
+        title,
+        body,
+        subtitle,
+        interruptionLevel: args.interruption_level,
+        sound: args.sound,
+        url,
+        thread,
+      });
+      return result.ok
+        ? jsonResult({ status: "ok", device: device.name, message: "Notification delivered to Apple Push Notification service." })
+        : jsonResult({ status: "error", code: "push_failed", device: device.name, message: result.reason ?? `APNs returned ${result.status}` }, true);
+    }
+
+    if (!hub.prompts) {
+      return jsonResult({ status: "error", code: "unavailable", message: "Interactive notification prompts are not enabled on this server." }, true);
+    }
+    const requireUnlock = args.require_unlock !== false;
+    const parsedOptions = parsePromptOptions(args.options, requireUnlock);
+    if ("error" in parsedOptions) {
+      return jsonResult({ status: "error", code: "invalid", message: parsedOptions.error }, true);
+    }
+
+    let waitSeconds = DEFAULT_WAIT_SECONDS;
+    if (args.wait_seconds !== undefined) {
+      const n = Number(args.wait_seconds);
+      if (!Number.isFinite(n) || n < 0 || n > MAX_WAIT_SECONDS) {
+        return jsonResult({ status: "error", code: "invalid", message: `wait_seconds must be between 0 and ${MAX_WAIT_SECONDS}.` }, true);
+      }
+      waitSeconds = n;
+    }
+
+    let expiresInMinutes = DEFAULT_PROMPT_EXPIRES_MINUTES;
+    if (args.expires_in_minutes !== undefined) {
+      const n = Number(args.expires_in_minutes);
+      if (!Number.isFinite(n) || n < MIN_PROMPT_EXPIRES_MINUTES || n > MAX_PROMPT_EXPIRES_MINUTES) {
+        return jsonResult(
+          { status: "error", code: "invalid", message: `expires_in_minutes must be between ${MIN_PROMPT_EXPIRES_MINUTES} and ${MAX_PROMPT_EXPIRES_MINUTES}.` },
+          true,
+        );
+      }
+      expiresInMinutes = n;
+    }
+
+    const started = Date.now();
+    const prompt = hub.prompts.create(
+      device.id,
+      {
+        title,
+        subtitle,
+        body,
+        url,
+        note: typeof args.note === "string" ? args.note : undefined,
+        options: parsedOptions.options,
+        requireUnlock,
+        expiresInMinutes,
+      },
+      started,
+    );
+
+    const pushResult = await hub.sendNotification(device, {
+      title,
+      body,
+      subtitle,
+      interruptionLevel: args.interruption_level,
+      sound: args.sound,
+      url,
+      thread,
+      promptId: prompt.id,
+      options: prompt.options,
+      expiresAt: prompt.expiresAt,
+    });
+    if (!pushResult.ok) {
+      hub.prompts.remove(prompt.id);
+      return jsonResult(
+        { status: "error", code: "push_failed", device: device.name, message: pushResult.reason ?? `APNs returned ${pushResult.status}` },
+        true,
+      );
+    }
+
+    const latest = (await hub.prompts.waitForResponse(prompt.id, waitSeconds * 1000)) ?? prompt;
+    return jsonResult(describePrompt(latest, started));
+  }
+
+  async function getNotificationResponseTool(args: Record<string, any>): Promise<ToolResult> {
+    if (!hub.prompts) {
+      return jsonResult({ status: "error", code: "unavailable", message: "Interactive notification prompts are not enabled on this server." }, true);
+    }
+    const promptId = typeof args.prompt_id === "string" ? args.prompt_id.trim() : "";
+    if (!promptId) return jsonResult({ status: "error", code: "invalid", message: "prompt_id is required." }, true);
+
+    let waitSeconds = DEFAULT_WAIT_SECONDS;
+    if (args.wait_seconds !== undefined) {
+      const n = Number(args.wait_seconds);
+      if (!Number.isFinite(n) || n < 0 || n > MAX_WAIT_SECONDS) {
+        return jsonResult({ status: "error", code: "invalid", message: `wait_seconds must be between 0 and ${MAX_WAIT_SECONDS}.` }, true);
+      }
+      waitSeconds = n;
+    }
+
+    const prompt = await hub.prompts.waitForResponse(promptId, waitSeconds * 1000);
+    if (!prompt) {
+      return jsonResult({ status: "error", code: "not_found", message: `No notification prompt "${promptId}" was found.` }, true);
+    }
+    return jsonResult(describePrompt(prompt));
   }
 
   function notConfigured(): ToolResult {
@@ -1226,8 +1448,11 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         if (!tool) return fail(-32602, `Unknown tool: ${message.params?.name}`);
         try {
           const args = message.params?.arguments ?? {};
-          // Browser calls can carry typed passwords and whole files: log which arguments came, not their values.
-          const shown = (tool.name.startsWith("browser_") || tool.name === "download_media") ? Object.keys(args).join(",") : JSON.stringify(args);
+          // Browser, media and notification calls can carry sensitive text or files: log which arguments came, not their values.
+          const shown =
+            tool.name.startsWith("browser_") || tool.name === "download_media" || tool.name === "send_notification"
+              ? Object.keys(args).join(",")
+              : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);
           return reply(await tool.run(args, origin));
         } catch (error) {

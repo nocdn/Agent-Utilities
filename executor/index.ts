@@ -19,8 +19,12 @@ import { always } from "apps/operations/approval"
 const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
-  "notifications, steps, motion, device status) and their MacBook at home (Apple " +
-  "Notes, Messages, and a real Chrome browser through the browser_* tools). Download videos or audio with download_media, " +
+  "interactive notifications with 2–10 choices, steps, motion, device status) and their MacBook at home (Apple " +
+  "Notes, Messages, and a real Chrome browser through the browser_* tools). Interactive notifications: pass options (2–10 choices) " +
+  "to send_notification to show native action buttons in the iOS notification's long-press menu (and in the app sheet). It waits " +
+  "up to wait_seconds (default 30s) for a quick reply; if still pending, subscribe to this app's notification.responded event with " +
+  "filter prompt = prompt_id (then call get_notification_response once with wait_seconds = 0 in case they answered immediately), or " +
+  "poll with get_notification_response. Download videos or audio with download_media, " +
   "then call get_media_download with its job_id until it returns a direct file URL. Place triggers: to act when the " +
   "user arrives at or leaves a place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
   "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. For somewhere that isn't a " +
@@ -67,7 +71,35 @@ const triggerFired = event({
   }),
 })
 
-const requirements = { app: { accounts: { server } }, events: { "trigger.fired": triggerFired } }
+/** Raised when the user picks an option on (or dismisses) an interactive notification sent with send_notification. */
+const notificationResponded = event({
+  description:
+    "The user answered or dismissed an interactive iPhone notification sent via send_notification with options. " +
+    "Subscribe with the filter prompt = prompt_id returned by send_notification to be woken as soon as they choose " +
+    "(even hours later). data: prompt_id, status (answered or dismissed), option_id, option_label, title, note, " +
+    "responded_at (the user's local time), time_zone, device, summary.",
+  filters: { prompt: string(), option: string(), status: string() },
+  payload: object({
+    prompt_id: string(),
+    status: string(),
+    option_id: string().optional(),
+    option_label: string().optional(),
+    title: string(),
+    note: string().optional(),
+    responded_at: string(),
+    time_zone: string(),
+    device: string().optional(),
+    summary: string(),
+  }),
+})
+
+const requirements = {
+  app: { accounts: { server } },
+  events: {
+    "trigger.fired": triggerFired,
+    "notification.responded": notificationResponded,
+  },
+}
 
 const empty = object({})
 
@@ -102,11 +134,23 @@ const triggerEvents = {
     if (!(Date.parse(body?.sent_at) > Date.now() - 24 * 3600_000)) return new Response("Stale event", { status: 400 })
     try {
       // The event id stays the same across the server's retries, so Executor delivers it once.
-      ctx.events.emit("trigger.fired", body.data, {
-        id: String(body.id),
-        occurredAt: Number(body.occurred_at_ms) || Date.now(),
-        filters: { trigger: String(body.trigger), place: String(body.place), kind: String(body.kind) },
-      })
+      if (body?.event === "notification.responded") {
+        ctx.events.emit("notification.responded", body.data, {
+          id: String(body.id),
+          occurredAt: Number(body.occurred_at_ms) || Date.now(),
+          filters: {
+            prompt: String(body.prompt),
+            option: String(body.option ?? ""),
+            status: String(body.status ?? "answered"),
+          },
+        })
+      } else {
+        ctx.events.emit("trigger.fired", body.data, {
+          id: String(body.id),
+          occurredAt: Number(body.occurred_at_ms) || Date.now(),
+          filters: { trigger: String(body.trigger), place: String(body.place), kind: String(body.kind) },
+        })
+      }
     } catch (error) {
       return new Response(`Invalid event: ${error instanceof Error ? error.message : String(error)}`, { status: 400 })
     }

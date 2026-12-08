@@ -1,6 +1,19 @@
+import Intents
 import UserNotifications
 
 enum Notifier {
+    /// Registers notification categories used by the app (including `.customDismissAction` on `agent_prompt`
+    /// so clearing an interactive prompt notifies the agent; the actual per-prompt buttons are supplied
+    /// dynamically by the `NotificationContent` extension when the notification is expanded).
+    static func registerCategories() {
+        let promptCategory = UNNotificationCategory(
+            identifier: NotificationPromptPayload.categoryIdentifier,
+            actions: [],
+            intentIdentifiers: [INSendMessageIntentIdentifier],
+            options: [.customDismissAction]
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([promptCategory])
+    }
     @discardableResult
     static func requestAuthorization() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
@@ -54,6 +67,20 @@ enum Notifier {
 
     static func clearRequestNotification(_ requestID: String) {
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier(for: requestID)])
+    }
+
+    static func clearPromptNotification(_ promptID: String) {
+        let center = UNUserNotificationCenter.current()
+        let collapseId = String("prompt-\(promptID)".prefix(64))
+        center.removeDeliveredNotifications(withIdentifiers: [collapseId])
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications
+                .filter { $0.request.content.userInfo["prompt_id"] as? String == promptID }
+                .map(\.request.identifier)
+            if ids.isEmpty == false {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
     }
 
     static func clearApprovalNotifications() {

@@ -6,6 +6,7 @@ import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 import { distanceMeters } from "./geo";
 import type { LocationHistory } from "./history";
 import { sanitizePlaces, type PlaceTriggers, type SavedPlace } from "./places";
+import type { NotificationPrompts, PromptOption } from "./prompts";
 
 export { distanceMeters };
 
@@ -108,6 +109,10 @@ export interface AgentNotification {
   body: string;
   subtitle?: string;
   mediaJobId?: string;
+  /** Interactive prompt id and choices (shown in the notification's long-press menu and in-app sheet). */
+  promptId?: string;
+  options?: PromptOption[];
+  expiresAt?: number;
   /** passive | active | time_sensitive */
   interruptionLevel?: "passive" | "active" | "time_sensitive";
   sound?: boolean;
@@ -179,6 +184,7 @@ export class DeviceHub {
     private apns: Apns | null,
     readonly history: LocationHistory | null = null,
     readonly triggers: PlaceTriggers | null = null,
+    readonly prompts: NotificationPrompts | null = null,
   ) {
     this.statePath = join(dataDir, "state.json");
     this.load();
@@ -294,6 +300,12 @@ export class DeviceHub {
         if (!deviceId) return { ok: false, error: "Unknown device" };
         if (!this.triggers) return { ok: true, result: "ignored" };
         return this.triggers.handleEvent(deviceId, message);
+      }
+      case "notification_response": {
+        const deviceId = this.deviceIdFor(message, socket);
+        if (!deviceId) return { ok: false, error: "Unknown device" };
+        if (!this.prompts) return { ok: false, error: "Notification prompts unavailable" };
+        return this.prompts.recordResponse(deviceId, message);
       }
       case "location_error": {
         if (message.requestId) {
@@ -792,24 +804,71 @@ export class DeviceHub {
     if (!this.apns) return { ok: false, status: 0, reason: "Push notifications are not configured on the server (APNS_* settings)." };
     if (!device.push) return { ok: false, status: 0, reason: "This device has not registered for push notifications yet. Open the app once." };
     const level = notification.interruptionLevel ?? "active";
-    const payload = {
-      aps: {
-        alert: { title: notification.title, subtitle: notification.subtitle, body: notification.body },
-        sound: notification.sound === false || level === "passive" ? undefined : "default",
-        "mutable-content": 1,
-        "interruption-level": level === "time_sensitive" ? "time-sensitive" : level,
-        "thread-id": notification.thread ?? "agent-messages",
-        "relevance-score": level === "time_sensitive" ? 1 : 0.5,
-      },
-      kind: notification.mediaJobId ? "media_proxy" : "agent_message",
-      media_job_id: notification.mediaJobId,
-      sender: notification.sender,
-      url: notification.url,
-    };
-    const result = await this.apns.send(device.push.token, device.push.environment, JSON.parse(JSON.stringify(payload)), {
+    const isPrompt = Boolean(notification.promptId && notification.options?.length);
+    const compactOptions = isPrompt
+      ? notification.options!.map((o) => ({
+          id: o.id,
+          label: o.label,
+          ...(o.destructive ? { destructive: true } : {}),
+          ...(o.requireUnlock ? {} : { unlock: false }),
+        }))
+      : undefined;
+
+    const buildPayload = (body: string) =>
+      JSON.parse(
+        JSON.stringify({
+          aps: {
+            alert: { title: notification.title, subtitle: notification.subtitle, body },
+            sound: notification.sound === false || level === "passive" ? undefined : "default",
+            "mutable-content": 1,
+            category: isPrompt ? "agent_prompt" : undefined,
+            "interruption-level": level === "time_sensitive" ? "time-sensitive" : level,
+            "thread-id": notification.thread ?? "agent-messages",
+            "relevance-score": level === "time_sensitive" ? 1 : 0.5,
+          },
+          kind: notification.mediaJobId ? "media_proxy" : isPrompt ? "agent_prompt" : "agent_message",
+          media_job_id: notification.mediaJobId,
+          prompt_id: isPrompt ? notification.promptId : undefined,
+          options: compactOptions,
+          expires_at: isPrompt && notification.expiresAt ? new Date(notification.expiresAt).toISOString() : undefined,
+          sender: notification.sender,
+          url: notification.url,
+        }),
+      );
+
+    // APNs caps alert payloads at 4096 bytes. Trim body if needed so options always arrive intact.
+    const MAX_PAYLOAD_BYTES = 3800;
+    let body = notification.body;
+    let payload = buildPayload(body);
+    if (Buffer.byteLength(JSON.stringify(payload), "utf8") > MAX_PAYLOAD_BYTES) {
+      const overhead = Buffer.byteLength(JSON.stringify(buildPayload("")), "utf8");
+      if (overhead + 4 > MAX_PAYLOAD_BYTES) {
+        return { ok: false, status: 0, reason: "Notification payload (title, options, URL) exceeds Apple Push Notification size limit." };
+      }
+      // Binary-search the longest prefix of body that fits cleanly within MAX_PAYLOAD_BYTES.
+      let lo = 0;
+      let hi = body.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const candidate = `${body.slice(0, mid).trimEnd()}…`;
+        if (Buffer.byteLength(JSON.stringify(buildPayload(candidate)), "utf8") <= MAX_PAYLOAD_BYTES) lo = mid;
+        else hi = mid - 1;
+      }
+      body = lo > 0 ? `${body.slice(0, lo).trimEnd()}…` : "";
+      payload = buildPayload(body);
+    }
+
+    const ttlSeconds = notification.mediaJobId
+      ? 2 * 60 * 60
+      : isPrompt && notification.expiresAt
+        ? Math.max(60, Math.min(7 * 24 * 60 * 60, Math.ceil((notification.expiresAt - Date.now()) / 1000)))
+        : 24 * 60 * 60;
+
+    const result = await this.apns.send(device.push.token, device.push.environment, payload, {
       pushType: "alert",
       priority: level === "passive" ? 5 : 10,
-      ttlSeconds: notification.mediaJobId ? 2 * 60 * 60 : 24 * 60 * 60,
+      ttlSeconds,
+      collapseId: isPrompt ? `prompt-${notification.promptId}`.slice(0, 64) : undefined,
     });
     log(`notification to ${device.name}: ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
     this.handleFailedPush(device, result);

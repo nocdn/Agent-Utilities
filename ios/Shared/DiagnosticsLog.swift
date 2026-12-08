@@ -20,7 +20,14 @@ enum DiagnosticsLog {
 
     static func log(_ message: String) {
         logger.info("\(message, privacy: .public)")
-        let process = isMainApp ? "" : "[nse] "
+        let process: String
+        if isMainApp {
+            process = ""
+        } else if Bundle.main.bundleIdentifier?.hasSuffix(".NotificationContent") == true {
+            process = "[nce] "
+        } else {
+            process = "[nse] "
+        }
         let line = "\(Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))) \(process)\(message)\n"
         queue.async {
             guard let data = line.data(using: .utf8) else { return }

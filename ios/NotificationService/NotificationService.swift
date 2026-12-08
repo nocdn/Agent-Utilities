@@ -54,6 +54,17 @@ final class NotificationService: UNNotificationServiceExtension {
             DiagnosticsLog.log("agent message “\(original.title)”")
             return await CommunicationStyle.apply(to: original, sender: sender)
 
+        case "agent_prompt":
+            let sender = (info["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? original.title
+            let promptId = (info["prompt_id"] as? String)?.prefix(12) ?? "-"
+            let count = (info["options"] as? [[String: Any]])?.count ?? 0
+            DiagnosticsLog.log("agent prompt \(promptId) (\(count) options)")
+            let base = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
+            if base.categoryIdentifier.isEmpty {
+                base.categoryIdentifier = NotificationPromptPayload.categoryIdentifier
+            }
+            return await CommunicationStyle.apply(to: base, sender: sender)
+
         case "media_proxy":
             DiagnosticsLog.log("download proxy invitation")
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .download)

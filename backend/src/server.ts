@@ -10,18 +10,28 @@ import { FileShelf } from "./files";
 import { LocationHistory } from "./history";
 import { createMcpHandler } from "./mcp";
 import { PlaceTriggers } from "./places";
+import { NotificationPrompts } from "./prompts";
 
 const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
 const history = LocationHistory.open(config.dataDir, config.historyRetentionDays);
 const triggers = PlaceTriggers.open(config.dataDir, config.events);
+const prompts = NotificationPrompts.open(config.dataDir, config.events);
 const prune = () => {
   history.prune();
   triggers.prune();
+  prompts.prune();
 };
 prune();
 setInterval(prune, 6 * 3600_000);
-const hub = new DeviceHub(config.dataDir, apns, history, triggers);
+const hub = new DeviceHub(config.dataDir, apns, history, triggers, prompts);
+prompts.attach({
+  device: (id) => {
+    const device = hub.device(id);
+    return device && { name: device.name, timeZone: device.timeZone };
+  },
+});
+prompts.start();
 triggers.attach({
   device: (id) => {
     const device = hub.device(id);

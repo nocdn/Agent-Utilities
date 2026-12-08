@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        Notifier.registerCategories()
         AppSettings.applyLaunchArguments()
         let reasons = launchOptions?.keys.map(\.rawValue).joined(separator: ",") ?? "none"
         DiagnosticsLog.log("launch state=\(application.applicationState.rawValue) options=\(reasons)")
@@ -78,6 +79,29 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 let arrival = Date().addingTimeInterval(-40 * 60)
                 await LocationHistoryRecorder.shared.record(.init(coordinate: here, accuracy: 35, arrival: arrival, departure: nil))
                 await LocationHistoryRecorder.shared.record(.init(coordinate: here, accuracy: 20, arrival: arrival, departure: Date()))
+            }
+        }
+        if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-AUTestPrompt"), ProcessInfo.processInfo.arguments.indices.contains(index + 1),
+           let count = Int(ProcessInfo.processInfo.arguments[index + 1]), count >= 2 {
+            Task { @MainActor in
+                _ = await Notifier.requestAuthorization()
+                try? await Task.sleep(for: .seconds(2))
+                let options: [[String: Any]] = (1...min(count, NotificationPromptPayload.maxOptions)).map { i in
+                    ["id": "opt_\(i)", "label": "Option \(i)", "destructive": i == count, "unlock": false]
+                }
+                let content = UNMutableNotificationContent()
+                content.title = "Test Prompt (\(options.count))"
+                content.body = "Hold this notification to inspect all \(options.count) dynamic actions."
+                content.sound = .default
+                content.categoryIdentifier = NotificationPromptPayload.categoryIdentifier
+                content.userInfo = [
+                    "kind": "agent_prompt",
+                    "prompt_id": "prm_sim_\(Int(Date().timeIntervalSince1970))",
+                    "options": options,
+                ]
+                let styled = await CommunicationStyle.apply(to: content, sender: content.title)
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+                try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "sim-prompt-\(count)", content: styled, trigger: trigger))
             }
         }
         #endif
@@ -139,6 +163,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "agent_message":
             // Show the full message in a sheet (with its link, if the agent attached one).
             AgentMessageCenter.shared.message = AgentMessage(response.notification)
+        case "agent_prompt":
+            guard let prompt = NotificationPromptPayload(userInfo: userInfo) else {
+                AgentMessageCenter.shared.message = AgentMessage(response.notification)
+                return
+            }
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                // The user tapped the notification instead of holding it: show the sheet with option buttons.
+                AgentMessageCenter.shared.message = AgentMessage(response.notification)
+            } else if response.actionIdentifier == UNNotificationDismissActionIdentifier {
+                await AgentConnection.shared.submitPromptResponse(promptId: prompt.promptId, action: "dismiss", optionId: nil, label: nil)
+            } else if let option = prompt.options.first(where: { $0.id == response.actionIdentifier }) {
+                await AgentConnection.shared.submitPromptResponse(promptId: prompt.promptId, action: "option", optionId: option.id, label: option.label)
+            }
         case "media_proxy":
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
                let id = userInfo["media_job_id"] as? String {

@@ -9,10 +9,12 @@ struct AgentMessage: Identifiable {
     let body: String
     let url: URL?
     let date: Date
+    let prompt: NotificationPromptPayload?
 
     init?(_ notification: UNNotification) {
         let content = notification.request.content
-        guard content.userInfo["kind"] as? String == "agent_message" else { return nil }
+        let kind = content.userInfo["kind"] as? String
+        guard kind == "agent_message" || kind == "agent_prompt" else { return nil }
         id = notification.request.identifier
         // Communication notifications replace the title with the sender name, so prefer the original fields.
         title = (content.userInfo["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? content.title
@@ -20,6 +22,7 @@ struct AgentMessage: Identifiable {
         body = content.body
         url = (content.userInfo["url"] as? String).flatMap(URL.init(string:))
         date = notification.date
+        prompt = kind == "agent_prompt" ? NotificationPromptPayload(userInfo: content.userInfo) : nil
     }
 }
 
@@ -34,6 +37,8 @@ struct AgentMessageView: View {
     let message: AgentMessage
     /// A touch larger than body text (17 pt), and still following Dynamic Type.
     @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 18
+    @State private var answered: PromptResponseStore.Record?
+    @State private var submittingOptionID: String?
 
     var body: some View {
         // No toolbar: the sheet is dismissed by dragging it down or tapping outside it.
@@ -53,9 +58,14 @@ struct AgentMessageView: View {
                 if let url = message.url {
                     Link(url.absoluteString, destination: url)
                 }
+                if let prompt = message.prompt {
+                    promptSection(prompt)
+                        .padding(.top, 8)
+                }
                 Text("Notification at \(message.date.formatted(.dateTime.weekday().day().month().hour().minute()))")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 22)
@@ -63,6 +73,71 @@ struct AgentMessageView: View {
             .padding(.bottom, 20)
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            if let prompt = message.prompt {
+                answered = PromptResponseStore.existing(prompt.promptId)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func promptSection(_ prompt: NotificationPromptPayload) -> some View {
+        if let record = answered {
+            HStack(spacing: 8) {
+                Image(systemName: record.action == "option" ? "checkmark.circle.fill" : "xmark.circle.fill")
+                    .foregroundStyle(record.action == "option" ? Color.green : Color.secondary)
+                if record.action == "option", let label = record.label {
+                    Text("Answered: \(label)")
+                        .font(.callout.weight(.medium))
+                } else {
+                    Text("Dismissed")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+        } else if prompt.isExpired {
+            Text("These options have expired.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+        } else {
+            VStack(spacing: 10) {
+                ForEach(prompt.options) { option in
+                    Button(role: option.destructive ? .destructive : nil) {
+                        choose(option, in: prompt)
+                    } label: {
+                        HStack {
+                            Text(option.label)
+                                .fontWeight(.medium)
+                            Spacer()
+                            if submittingOptionID == option.id {
+                                ProgressView()
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(submittingOptionID != nil)
+                }
+            }
+        }
+    }
+
+    private func choose(_ option: NotificationPromptOption, in prompt: NotificationPromptPayload) {
+        submittingOptionID = option.id
+        Task {
+            _ = await AgentConnection.shared.submitPromptResponse(
+                promptId: prompt.promptId,
+                action: "option",
+                optionId: option.id,
+                label: option.label
+            )
+            answered = PromptResponseStore.existing(prompt.promptId)
+            submittingOptionID = nil
+        }
     }
 }
 
