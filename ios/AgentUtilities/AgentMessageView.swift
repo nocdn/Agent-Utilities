@@ -66,6 +66,7 @@ struct AgentMessageView: View {
                     .font(.title2.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
+                    .padding(.vertical, 4)
                 if message.subtitle.isEmpty == false {
                     Text(message.subtitle)
                         .font(.headline)
@@ -73,6 +74,7 @@ struct AgentMessageView: View {
                 Text(message.body)
                     .font(.system(size: bodySize))
                     .textSelection(.enabled)
+                    .padding(.bottom, 4)
                 if let url = message.url {
                     Link(url.absoluteString, destination: url)
                 }
