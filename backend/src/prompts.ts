@@ -26,8 +26,9 @@ export const MAX_OPTION_LABEL = 60;
 export const DEFAULT_PROMPT_EXPIRES_MINUTES = 24 * 60;
 export const MIN_PROMPT_EXPIRES_MINUTES = 1;
 export const MAX_PROMPT_EXPIRES_MINUTES = 7 * 24 * 60;
-export const DEFAULT_WAIT_SECONDS = 30;
-export const MAX_WAIT_SECONDS = 120;
+/** Kept safely below Executor's 30-second MCP tool timeout so slow replies return `pending` with `prompt_id` cleanly. */
+export const DEFAULT_WAIT_SECONDS = 15;
+export const MAX_WAIT_SECONDS = 20;
 export const PROMPT_DELIVERY_GIVE_UP_MS = 6 * 3600_000;
 const PROMPT_RETENTION_MS = 30 * 86_400_000;
 const RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000];

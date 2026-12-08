@@ -134,8 +134,8 @@ targets:
             UNNotificationExtensionDefaultContentHidden: false
             UNNotificationExtensionInitialContentSizeRatio: 0.001
             UNNotificationExtensionUserInteractionEnabled: false
-          NSExtensionPointIdentifier: com.apple.usernotifications.ui
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationViewController
+          NSExtensionPointIdentifier: com.apple.usernotifications.content-extension
+          NSExtensionPrincipalClass: NotificationViewController
     settings:
       base:
         PRODUCT_NAME: NotificationContent

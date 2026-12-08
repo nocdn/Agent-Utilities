@@ -22,7 +22,7 @@ const DESCRIPTION =
   "interactive notifications with 2–10 choices, steps, motion, device status) and their MacBook at home (Apple " +
   "Notes, Messages, and a real Chrome browser through the browser_* tools). Interactive notifications: pass options (2–10 choices) " +
   "to send_notification to show native action buttons in the iOS notification's long-press menu (and in the app sheet). It waits " +
-  "up to wait_seconds (default 30s) for a quick reply; if still pending, subscribe to this app's notification.responded event with " +
+  "up to wait_seconds (0–20s, default 15s; pass 0 to subscribe right away) for a quick reply; if still pending, subscribe to this app's notification.responded event with " +
   "filter prompt = prompt_id (then call get_notification_response once with wait_seconds = 0 in case they answered immediately), or " +
   "poll with get_notification_response. Download videos or audio with download_media, " +
   "then call get_media_download with its job_id until it returns a direct file URL. Place triggers: to act when the " +

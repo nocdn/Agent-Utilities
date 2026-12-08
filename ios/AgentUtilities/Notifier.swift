@@ -1,4 +1,3 @@
-import Intents
 import UserNotifications
 
 enum Notifier {
@@ -9,7 +8,7 @@ enum Notifier {
         let promptCategory = UNNotificationCategory(
             identifier: NotificationPromptPayload.categoryIdentifier,
             actions: [],
-            intentIdentifiers: [INSendMessageIntentIdentifier],
+            intentIdentifiers: [],
             options: [.customDismissAction]
         )
         UNUserNotificationCenter.current().setNotificationCategories([promptCategory])

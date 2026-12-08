@@ -8,10 +8,16 @@ import UserNotificationsUI
 /// The custom view stays collapsed (`preferredContentSize = .zero`) with `UNNotificationExtensionDefaultContentHidden = false`,
 /// so iOS renders its own native expanded notification card (including the communication avatar, title, subtitle and full body)
 /// directly above the dynamic action menu.
+@objc(NotificationViewController)
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
+    override func loadView() {
+        let root = UIView(frame: .zero)
+        root.backgroundColor = .clear
+        view = root
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .clear
         preferredContentSize = .zero
     }
 
@@ -19,15 +25,18 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
         preferredContentSize = .zero
         let userInfo = notification.request.content.userInfo
         guard let prompt = NotificationPromptPayload(userInfo: userInfo) else {
+            DiagnosticsLog.log("prompt payload missing in extension")
             extensionContext?.notificationActions = []
             return
         }
         if prompt.isExpired || PromptResponseStore.existing(prompt.promptId) != nil {
+            DiagnosticsLog.log("prompt \(prompt.promptId.prefix(12)) already settled or expired")
             extensionContext?.notificationActions = []
             return
         }
-        extensionContext?.notificationActions = prompt.options.map { $0.makeNotificationAction() }
-        DiagnosticsLog.log("prompt \(prompt.promptId.prefix(12)) expanded with \(prompt.options.count) actions")
+        let actions = prompt.options.map { $0.makeNotificationAction() }
+        extensionContext?.notificationActions = actions
+        DiagnosticsLog.log("prompt \(prompt.promptId.prefix(12)) expanded with \(actions.count) actions")
     }
 
     func didReceive(_ response: UNNotificationResponse, completionHandler completion: @escaping (UNNotificationContentExtensionResponseOption) -> Void) {
