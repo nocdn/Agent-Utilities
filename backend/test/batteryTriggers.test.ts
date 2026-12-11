@@ -189,6 +189,16 @@ test("cancelled and expired triggers never fire", async () => {
   expect(webhook.received).toEqual([]);
 });
 
+test("a test event is sent once, even when the background run comes along meanwhile", async () => {
+  const { store, places, webhook, clock, set } = setup();
+  await set(50);
+  const trigger = store.createTrigger("phone", { percent: 15 }, clock.now);
+  const sending = store.testTrigger("phone", trigger.id, clock.now);
+  await places.deliverDue(clock.now);
+  expect((await sending).ok).toBe(true);
+  expect(webhook.received.map((e) => e.data.test)).toEqual([true]);
+});
+
 test("if the agent can't be reached, the owner gets the note", async () => {
   const { store, places, webhook, notified, clock, set } = setup();
   await set(50);

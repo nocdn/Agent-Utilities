@@ -111,7 +111,7 @@ export class EventOutbox {
 
   /**
    * Sends whatever is due. Safe to call often: one run at a time; a call during a run makes it go round again,
-   * and resolves when that run is done.
+   * and resolves when that run is done. Test events aren't included: sendNow gives them their only attempt.
    */
   deliverDue(now?: number): Promise<void> {
     if (this.running) {
@@ -122,7 +122,7 @@ export class EventOutbox {
       do {
         this.kickAgain = false;
         const due = this.db
-          .query("SELECT * FROM deliveries WHERE delivered IS NULL AND failed IS NULL AND next_attempt <= ? ORDER BY created LIMIT 20")
+          .query("SELECT * FROM deliveries WHERE delivered IS NULL AND failed IS NULL AND test = 0 AND next_attempt <= ? ORDER BY created LIMIT 20")
           .all(now ?? Date.now()) as Row[];
         for (const row of due) await this.attempt(row, now ?? Date.now());
       } while (this.kickAgain);
