@@ -296,6 +296,15 @@ export class DeviceHub {
     );
   }
 
+  /** Sends a connected device a message without waiting for an answer. */
+  sendMessage(deviceId: string, message: Record<string, unknown>): boolean {
+    const socket = this.sockets.get(deviceId);
+    return Boolean(socket && socket.send(JSON.stringify(message)) !== 0);
+  }
+
+  /** Called with each hello and status a device sends, once its record is up to date. */
+  onHello?: (device: DeviceRecord, message: Record<string, unknown>) => void;
+
   // MARK: Device messages (shared by the WebSocket and HTTP endpoints)
 
   handleMessage(message: any, socket?: DeviceSocket): unknown {
@@ -307,6 +316,7 @@ export class DeviceHub {
         const device = this.upsertDevice(message);
         if (!device) return { ok: false, error: "Missing device.id" };
         if (socket) this.attachSocket(device.id, socket);
+        this.onHello?.(device, message);
         return { ok: true, type: "welcome", deviceId: device.id, pending: this.pendingFor(device.id), ...this.watchFor(device.id) };
       }
       case "location": {

@@ -14,7 +14,7 @@ enum AgentUtilitiesApp {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var item: NSStatusItem!
   private var window: NSWindow?
   private let state = MacSettings()
@@ -29,10 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     d.register(defaults: [
       "notesEnabled": true, "messagesEnabled": true, "writesEnabled": true,
       "keepNotesSyncing": true, "browserEnabled": false, "browserOpenChrome": true,
+      "sshEnabled": false,
     ])
     do { try LocalSetup.importConnection() } catch { state.issue = error.localizedDescription }
     let connection = state.connection
     BrowserMonitor.shared.onChange = { [weak connection] in connection?.sendStatus() }
+    RemoteShell.shared.onChange = { [weak connection] in connection?.sendStatus() }
+    RemoteShell.shared.start()
     state.connection.reconnect()
     BrowserMonitor.shared.start()
     // Contacts access arrived after the first setup: ask once on launch instead of repeating setup.
@@ -49,13 +52,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.setAccessibilityLabel("Agent Utilities")
     item.button?.toolTip = "Agent Utilities"
     let menu = NSMenu()
+    menu.delegate = self
+    item.menu = menu
+    if !d.bool(forKey: "setup") || d.string(forKey: "backupDestination") != nil { settings() }
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    RemoteShell.shared.endAll(why: "ended: Agent Utilities quit", waiting: true)
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    menu.removeAllItems()
+    let shell = RemoteShell.shared
+    if let summary = shell.summary {
+      menu.addItem(withTitle: "SSH session open \(summary)", action: nil, keyEquivalent: "")
+      menu.addItem(
+        withTitle: shell.sessions.count == 1 ? "End SSH Session" : "End SSH Sessions",
+        action: #selector(endSessions), keyEquivalent: ""
+      ).target = self
+      menu.addItem(.separator())
+    }
     menu.addItem(withTitle: "Settings", action: #selector(settings), keyEquivalent: ",").target =
       self
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = menu
-    if !d.bool(forKey: "setup") || d.string(forKey: "backupDestination") != nil { settings() }
   }
+
+  @objc private func endSessions() { RemoteShell.shared.endAll(why: "ended by the user") }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
@@ -226,11 +249,15 @@ struct Preferences: View {
   @AppStorage("messagesEnabled") var messages = true
   @AppStorage("keepNotesSyncing") var keepNotes = true
   @AppStorage("browserEnabled") var browser = false
+  @AppStorage("sshEnabled") var ssh = false
+  @ObservedObject var shell = RemoteShell.shared
   @ObservedObject var monitor = BrowserMonitor.shared
   @State var name = DeviceName.custom
   @State var server = UserDefaults.standard.string(forKey: "server") ?? ""
   @State var token = Credential.load()
   @State var error = ""
+  /// What the rows need, so there's no empty space below them whichever are showing.
+  @State private var height: CGFloat?
   var body: some View {
     Form {
       Section {
@@ -269,6 +296,20 @@ struct Preferences: View {
         }
       }
       Section {
+        Toggle(isOn: $ssh) {
+          Text("Allow SSH sessions")
+          Text("Lets agents run commands on this Mac for a limited time. Dangerous ones are blocked.")
+        }
+        if let summary = shell.summary {
+          LabeledContent("Session open") {
+            HStack(spacing: 8) {
+              Text(summary)
+              Button("End") { shell.endAll(why: "ended by the user") }.controlSize(.small)
+            }
+          }
+        }
+      }
+      Section {
         TextField("Name", text: $name, prompt: Text(DeviceName.computer)).onSubmit(saveName)
         TextField("Server URL", text: $server)
         SecureField("Access token", text: $token)
@@ -292,10 +333,14 @@ struct Preferences: View {
       Section {
         Toggle("Open at login", isOn: Binding(get: { state.login }, set: { state.setLogin($0) }))
       }
-    }.formStyle(.grouped).frame(
-      width: 355, height: (browser ? 602 : 526) + (browser && !monitor.issue.isEmpty ? 36 : 0)
-    )
+    }.formStyle(.grouped)
+    .modifier(MeasuredHeight(height: $height))
+    .frame(width: 355, height: height ?? (browser ? 678 : 602))
     .onChange(of: [notes, writes, messages, keepNotes]) { connection.sendStatus() }
+    .onChange(of: ssh) { _, on in
+      if !on { shell.endAll(why: "ended: SSH sessions were turned off") }
+      connection.sendStatus()
+    }
     .onChange(of: browser) { Task { await monitor.refresh() } }
     .task { await monitor.refresh() }
     // Don't start with the server URL selected.
@@ -343,6 +388,20 @@ struct BulletLabelStyle: LabelStyle {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
       configuration.icon.frame(width: 20)
       configuration.title
+    }
+  }
+}
+
+/// Reports the height of a form's content (macOS 15 and later).
+private struct MeasuredHeight: ViewModifier {
+  @Binding var height: CGFloat?
+  func body(content: Content) -> some View {
+    if #available(macOS 15, *) {
+      content.onScrollGeometryChange(for: CGFloat.self, of: \.contentSize.height) { _, new in
+        if new > 100 { height = new }
+      }
+    } else {
+      content
     }
   }
 }

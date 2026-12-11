@@ -7,6 +7,12 @@ targets:
     type: application
     platform: macOS
     sources: [AgentUtilities]
+    dependencies:
+      - target: SSHGuard
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     info:
       path: AgentUtilities/Info.plist
       properties:
@@ -35,3 +41,40 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         MARKETING_VERSION: "1.0"
         CURRENT_PROJECT_VERSION: "1"
+  SSHGuard:
+    # Checks and contains what SSH sessions run; lives beside the app's executable (Guard/main.swift).
+    type: tool
+    platform: macOS
+    sources: [Guard]
+    settings:
+      base:
+        PRODUCT_NAME: ssh-guard
+        PRODUCT_MODULE_NAME: SSHGuard
+        PRODUCT_BUNDLE_IDENTIFIER: bartoszbak.org.agent-utilities.mac.ssh-guard
+        SWIFT_VERSION: "5.0"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        DEVELOPMENT_TEAM: 7CAU3XFRLQ
+        SKIP_INSTALL: YES
+  Tests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests
+      - path: Guard
+        excludes: [main.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: bartoszbak.org.agent-utilities.mac.tests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+schemes:
+  AgentUtilitiesMac:
+    build:
+      targets:
+        AgentUtilitiesMac: all
+    test:
+      targets: [Tests]

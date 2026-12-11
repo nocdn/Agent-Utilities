@@ -21,7 +21,7 @@ const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
   "notifications (optionally interactive with 2–10 choices), steps, motion, battery level, device status) and their MacBook at home (Apple " +
-  "Notes, Messages, and a real Chrome browser through the browser_* tools). Notifications: prefer plain notifications without " +
+  "Notes, Messages, a real Chrome browser through the browser_* tools, and temporary SSH sessions). Notifications: prefer plain notifications without " +
   "options by default. Only attach options (2–10 choices) to send_notification when you genuinely need a decision or confirmation " +
   "from the user (for example an approval or a choice that determines what you do next); they appear as native buttons in the iOS " +
   "notification's long-press menu (and in the app sheet). When options are attached, it waits up to wait_seconds (0–20s, default 15s; " +
@@ -34,7 +34,9 @@ const DESCRIPTION =
   "saved place (\"when I get to Chelmsford station\"), look it up with find_location first, and if more than one result " +
   "could be what the user means, ask them to choose before creating the trigger. Battery triggers: to act when the " +
   "iPhone's battery gets low (\"when my battery gets to 15%, text my brother\"), call create_battery_trigger and " +
-  "subscribe to trigger.fired in the same way. Browser fallback: for web " +
+  "subscribe to trigger.fired in the same way. To work on the Mac from your own computer (shell commands, " +
+  "scripts, git, builds, copying files), open_ssh_session gives a temporary ssh connection; the mac-ssh skill explains " +
+  "how. Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +
   "clear, \"access denied\", 403/429, a rate limit, a region block or a login wall), switch to the " +
   "browser_* tools: they drive a real Chrome on the user's MacBook in their home, on a home internet " +

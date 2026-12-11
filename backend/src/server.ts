@@ -12,6 +12,8 @@ import { LocationHistory } from "./history";
 import { createMcpHandler } from "./mcp";
 import { PlaceTriggers } from "./places";
 import { NotificationPrompts } from "./prompts";
+import type { Server } from "bun";
+import { SshSessions, type SshSocketData } from "./ssh";
 
 const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
@@ -61,7 +63,14 @@ const media = process.env.MEDIA_DIR ? new MediaJobs(process.env.MEDIA_DIR) : und
 const phoneSocket = media && join(media.dir, "phone-proxy.sock");
 if (phoneSocket) rmSync(phoneSocket, { force: true });
 const phoneProxy = phoneSocket ? new PhoneProxy(phoneSocket) : undefined;
-const handleMcp = createMcpHandler(hub, config, media);
+const ssh = new SshSessions({
+  device: (id) => hub.device(id),
+  isConnected: (id) => hub.isConnected(id),
+  run: (device, command, params) => hub.runCommand(device, command, params, { timeoutMs: 30_000, userResponseMs: 0 }),
+  send: (id, message) => hub.sendMessage(id, message),
+});
+hub.onHello = (device, message) => ssh.sync(device.id, message.ssh);
+const handleMcp = createMcpHandler(hub, config, media, ssh);
 const shelf = new FileShelf(config.dataDir);
 setInterval(() => shelf.sweep(), 3600_000);
 /** Largest file a device can hand over as a download link (a long browser recording). */
@@ -92,7 +101,7 @@ const unauthorized = () =>
     { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="agent-utilities"' } },
   );
 
-const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: string }>({
+const server = Bun.serve<DeviceSocketData & SshSocketData & { proxyDevice?: string; proxyJob?: string }>({
   port: config.port,
   hostname: config.host,
   // Tool calls can wait up to two minutes for the phone.
@@ -126,6 +135,9 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: s
       return media.serve(url.pathname.split("/")[2] ?? "", req) ?? new Response("Download not found or expired.", { status: 404 });
     }
 
+    // The agent's side of an SSH session: the unguessable session id is the credential (see ssh.ts).
+    if (url.pathname.startsWith("/ssh/")) return ssh.fetch(req, url, server as Server<SshSocketData>, publicOrigin(req, url));
+
     // Browser tools can wait for the user (a handoff) for up to 15 minutes; the tools' own deadlines bound them.
     if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) server.timeout(req, 0);
 
@@ -154,6 +166,10 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: s
         if (server.upgrade(req, { data: {} })) return undefined;
         return new Response("Expected a WebSocket upgrade", { status: 426 });
       }
+
+      // The Mac dials in for one SSH connection.
+      case "/device/ssh":
+        return ssh.macFetch(req, url, server as Server<SshSocketData>);
 
       // A device hands over a file (a browser recording or screenshot) and gets a download link for agents.
       case "/device/files": {
@@ -206,9 +222,11 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: s
     idleTimeout: 90,
     sendPings: true,
     open(ws) {
+      if (ws.data.ssh) { ssh.socket.open(ws); return; }
       if (ws.data.proxyDevice) phoneProxy?.connect(ws);
     },
     message(ws, raw) {
+      if (ws.data.ssh) { ssh.socket.message(ws, raw); return; }
       if (ws.data.proxyDevice) { phoneProxy?.message(ws, raw); return; }
       let message: unknown;
       try {
@@ -221,6 +239,7 @@ const server = Bun.serve<DeviceSocketData & { proxyDevice?: string; proxyJob?: s
       if (result && (result.type === "welcome" || result.ok === false)) ws.send(JSON.stringify(result));
     },
     close(ws) {
+      if (ws.data.ssh) { ssh.socket.close(ws); return; }
       if (ws.data.proxyDevice) { phoneProxy?.disconnect(ws); return; }
       hub.detachSocket(ws);
     },

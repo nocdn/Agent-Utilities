@@ -9,25 +9,65 @@
 /* Begin PBXBuildFile section */
 		1D5A98DB36AD96550642049C /* ContactBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = E08D42AC33147C17ACB46D4E /* ContactBook.swift */; };
 		392E0527A8C745F434D79B3E /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AB0C567E56A2DD30EE6C0F /* Connection.swift */; };
+		68DEC7EBD70528665D70B361 /* GuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C190941E0E9E1B42BDD3A1E /* GuardTests.swift */; };
+		736F8714528ABCE62BE13195 /* Rules.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23A7AFD76619553974512D7 /* Rules.swift */; };
 		773B2F034750946A409A2666 /* Messages.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFED4B7B016AAA46A062A4F0 /* Messages.swift */; };
+		7D1AD4819076D45CD85679F5 /* RemoteShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E9DF5223EEF3013E5DAE522 /* RemoteShell.swift */; };
+		7E94A79F6FD4EAF81DCE6C1D /* CommandText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93F5A48242ECE73EE9DCC24D /* CommandText.swift */; };
+		8BD20F2BCF4C17732AF1FCD3 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88F407DE1B7B9E5D16F3A0B2 /* main.swift */; };
 		C5544137874E48FBE9062C80 /* LocalSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0150F008EA619639B8396543 /* LocalSetup.swift */; };
+		C80A0B3441CDCDE70003457C /* Profile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9A4F98356E526D2ADA3F889 /* Profile.swift */; };
 		D5EB552364CC98BC654D93FB /* Browser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D369C134964F7B6519A22060 /* Browser.swift */; };
+		D916E9CE3A79588E663E887E /* SSHGuard in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = ECBA36CEBD6A6AA0D7876D4C /* SSHGuard */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		DCC2AD27DE385A693A1C43C8 /* NotesBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C97ED82FFC5B8BB7D27EE544 /* NotesBackup.swift */; };
 		DEA2923A272FFA647AF90621 /* ReadDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0B455CB3D9644C512026BA /* ReadDatabase.swift */; };
 		DF87B949AE99523F9655AB94 /* Notes.js in Resources */ = {isa = PBXBuildFile; fileRef = DE0BF90C28CAD967D7C92C7A /* Notes.js */; };
 		E7594CC2C9249D4180FCC97D /* Notes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B224A3CD60EA700CA25E776B /* Notes.swift */; };
+		E9301DD08422130580C64298 /* CommandText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93F5A48242ECE73EE9DCC24D /* CommandText.swift */; };
+		EB8C7897D8D1698B4ED67939 /* Rules.swift in Sources */ = {isa = PBXBuildFile; fileRef = E23A7AFD76619553974512D7 /* Rules.swift */; };
 		F7086B06F9AA85C54366BA6C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 98BE33DCD2E4E4DE883512F1 /* Assets.xcassets */; };
 		FBD52CF14759D3941A483C39 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DD73DF225BFE2201542DA80 /* App.swift */; };
+		FF0325C9CE6C4CE35FEBC617 /* Profile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9A4F98356E526D2ADA3F889 /* Profile.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		14F6DBFF6DAC06AD96DFE2ED /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 719F4953C37083EB1F5C3ECD /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C09989965C308D4AE0A52DD6;
+			remoteInfo = SSHGuard;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		13C807C43B85BD43E1C10AA1 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 6;
+			files = (
+				D916E9CE3A79588E663E887E /* SSHGuard in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		0150F008EA619639B8396543 /* LocalSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSetup.swift; sourceTree = "<group>"; };
 		21703DF6AD71602E51D6D18C /* AgentUtilitiesMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AgentUtilitiesMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3E9DF5223EEF3013E5DAE522 /* RemoteShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteShell.swift; sourceTree = "<group>"; };
+		5C190941E0E9E1B42BDD3A1E /* GuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardTests.swift; sourceTree = "<group>"; };
 		604AE8841B4D3E3927DD75AA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6DD73DF225BFE2201542DA80 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		76AB0C567E56A2DD30EE6C0F /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
+		88F407DE1B7B9E5D16F3A0B2 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		8E607531B33B6653AB456926 /* AgentUtilities.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AgentUtilities.entitlements; sourceTree = "<group>"; };
+		93F5A48242ECE73EE9DCC24D /* CommandText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandText.swift; sourceTree = "<group>"; };
 		98BE33DCD2E4E4DE883512F1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A61FD2CCAD1E8A3CBDD2E6B3 /* Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A9A4F98356E526D2ADA3F889 /* Profile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Profile.swift; sourceTree = "<group>"; };
 		AFED4B7B016AAA46A062A4F0 /* Messages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Messages.swift; sourceTree = "<group>"; };
 		B224A3CD60EA700CA25E776B /* Notes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notes.swift; sourceTree = "<group>"; };
 		BA0B455CB3D9644C512026BA /* ReadDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadDatabase.swift; sourceTree = "<group>"; };
@@ -35,6 +75,8 @@
 		D369C134964F7B6519A22060 /* Browser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Browser.swift; sourceTree = "<group>"; };
 		DE0BF90C28CAD967D7C92C7A /* Notes.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Notes.js; sourceTree = "<group>"; };
 		E08D42AC33147C17ACB46D4E /* ContactBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactBook.swift; sourceTree = "<group>"; };
+		E23A7AFD76619553974512D7 /* Rules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rules.swift; sourceTree = "<group>"; };
+		ECBA36CEBD6A6AA0D7876D4C /* SSHGuard */ = {isa = PBXFileReference; includeInIndex = 0; path = SSHGuard; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -42,8 +84,29 @@
 			isa = PBXGroup;
 			children = (
 				A0C52C3CE8ED2980C776CAE0 /* AgentUtilities */,
+				70342EEC70C333C39C9E598F /* Guard */,
+				99E0601DBC0FB6E50185C654 /* Tests */,
 				AA9877FE46D91D35D0F8D031 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		70342EEC70C333C39C9E598F /* Guard */ = {
+			isa = PBXGroup;
+			children = (
+				93F5A48242ECE73EE9DCC24D /* CommandText.swift */,
+				88F407DE1B7B9E5D16F3A0B2 /* main.swift */,
+				A9A4F98356E526D2ADA3F889 /* Profile.swift */,
+				E23A7AFD76619553974512D7 /* Rules.swift */,
+			);
+			path = Guard;
+			sourceTree = "<group>";
+		};
+		99E0601DBC0FB6E50185C654 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				5C190941E0E9E1B42BDD3A1E /* GuardTests.swift */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		A0C52C3CE8ED2980C776CAE0 /* AgentUtilities */ = {
@@ -62,6 +125,7 @@
 				B224A3CD60EA700CA25E776B /* Notes.swift */,
 				C97ED82FFC5B8BB7D27EE544 /* NotesBackup.swift */,
 				BA0B455CB3D9644C512026BA /* ReadDatabase.swift */,
+				3E9DF5223EEF3013E5DAE522 /* RemoteShell.swift */,
 			);
 			path = AgentUtilities;
 			sourceTree = "<group>";
@@ -70,6 +134,8 @@
 			isa = PBXGroup;
 			children = (
 				21703DF6AD71602E51D6D18C /* AgentUtilitiesMac.app */,
+				ECBA36CEBD6A6AA0D7876D4C /* SSHGuard */,
+				A61FD2CCAD1E8A3CBDD2E6B3 /* Tests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -77,16 +143,35 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		4945E6D2B5DBE2D2F475720D /* Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F1956B2109560E0B6CFD6154 /* Build configuration list for PBXNativeTarget "Tests" */;
+			buildPhases = (
+				F93BFA1701AB1678C31E4370 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Tests;
+			packageProductDependencies = (
+			);
+			productName = Tests;
+			productReference = A61FD2CCAD1E8A3CBDD2E6B3 /* Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		B5F2F9EBA577997E5720D422 /* AgentUtilitiesMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 48BDC82CE4652164DAB27909 /* Build configuration list for PBXNativeTarget "AgentUtilitiesMac" */;
 			buildPhases = (
 				D56CC973F515AD34667662C5 /* Sources */,
 				BB919D702BF7090E5C453841 /* Resources */,
+				13C807C43B85BD43E1C10AA1 /* Embed Dependencies */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F726F8535D3CE74D3320522F /* PBXTargetDependency */,
 			);
 			name = AgentUtilitiesMac;
 			packageProductDependencies = (
@@ -94,6 +179,23 @@
 			productName = AgentUtilitiesMac;
 			productReference = 21703DF6AD71602E51D6D18C /* AgentUtilitiesMac.app */;
 			productType = "com.apple.product-type.application";
+		};
+		C09989965C308D4AE0A52DD6 /* SSHGuard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3ACF8DDBAD391505F12CC3C3 /* Build configuration list for PBXNativeTarget "SSHGuard" */;
+			buildPhases = (
+				501AFDB916486179CE0AEF22 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SSHGuard;
+			packageProductDependencies = (
+			);
+			productName = SSHGuard;
+			productReference = ECBA36CEBD6A6AA0D7876D4C /* SSHGuard */;
+			productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
 
@@ -104,7 +206,14 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					4945E6D2B5DBE2D2F475720D = {
+						ProvisioningStyle = Manual;
+					};
 					B5F2F9EBA577997E5720D422 = {
+						DevelopmentTeam = 7CAU3XFRLQ;
+						ProvisioningStyle = Manual;
+					};
+					C09989965C308D4AE0A52DD6 = {
 						DevelopmentTeam = 7CAU3XFRLQ;
 						ProvisioningStyle = Manual;
 					};
@@ -125,6 +234,8 @@
 			projectRoot = "";
 			targets = (
 				B5F2F9EBA577997E5720D422 /* AgentUtilitiesMac */,
+				C09989965C308D4AE0A52DD6 /* SSHGuard */,
+				4945E6D2B5DBE2D2F475720D /* Tests */,
 			);
 		};
 /* End PBXProject section */
@@ -142,6 +253,17 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		501AFDB916486179CE0AEF22 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7E94A79F6FD4EAF81DCE6C1D /* CommandText.swift in Sources */,
+				C80A0B3441CDCDE70003457C /* Profile.swift in Sources */,
+				EB8C7897D8D1698B4ED67939 /* Rules.swift in Sources */,
+				8BD20F2BCF4C17732AF1FCD3 /* main.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D56CC973F515AD34667662C5 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -155,12 +277,70 @@
 				E7594CC2C9249D4180FCC97D /* Notes.swift in Sources */,
 				DCC2AD27DE385A693A1C43C8 /* NotesBackup.swift in Sources */,
 				DEA2923A272FFA647AF90621 /* ReadDatabase.swift in Sources */,
+				7D1AD4819076D45CD85679F5 /* RemoteShell.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F93BFA1701AB1678C31E4370 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E9301DD08422130580C64298 /* CommandText.swift in Sources */,
+				68DEC7EBD70528665D70B361 /* GuardTests.swift in Sources */,
+				FF0325C9CE6C4CE35FEBC617 /* Profile.swift in Sources */,
+				736F8714528ABCE62BE13195 /* Rules.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		F726F8535D3CE74D3320522F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C09989965C308D4AE0A52DD6 /* SSHGuard */;
+			targetProxy = 14F6DBFF6DAC06AD96DFE2ED /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		0BC046B86B81A9C0A6D0052E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.mac.tests";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2A6083B5B8334A0EC12D96B7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.mac.tests";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		4072DEE6564F45973B73EEF0 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -249,6 +429,27 @@
 			};
 			name = Release;
 		};
+		7156FAFF23026E97F74EC618 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 7CAU3XFRLQ;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.mac.ssh-guard";
+				PRODUCT_MODULE_NAME = SSHGuard;
+				PRODUCT_NAME = "ssh-guard";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		BF5129FF9FBB9BF7D665C83D /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -305,6 +506,27 @@
 			};
 			name = Release;
 		};
+		C053C142A8CB73BF214C2677 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Developer ID Application";
+				CODE_SIGN_STYLE = Manual;
+				COMBINE_HIDPI_IMAGES = YES;
+				DEVELOPMENT_TEAM = 7CAU3XFRLQ;
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "bartoszbak.org.agent-utilities.mac.ssh-guard";
+				PRODUCT_MODULE_NAME = SSHGuard;
+				PRODUCT_NAME = "ssh-guard";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 		DFBC22B84B10DBBECFD27C56 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -333,11 +555,29 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		3ACF8DDBAD391505F12CC3C3 /* Build configuration list for PBXNativeTarget "SSHGuard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7156FAFF23026E97F74EC618 /* Debug */,
+				C053C142A8CB73BF214C2677 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		48BDC82CE4652164DAB27909 /* Build configuration list for PBXNativeTarget "AgentUtilitiesMac" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				DFBC22B84B10DBBECFD27C56 /* Debug */,
 				4DBEA96ED138F251EA9E8FFE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F1956B2109560E0B6CFD6154 /* Build configuration list for PBXNativeTarget "Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2A6083B5B8334A0EC12D96B7 /* Debug */,
+				0BC046B86B81A9C0A6D0052E /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

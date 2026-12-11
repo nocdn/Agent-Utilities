@@ -29,6 +29,8 @@ import {
   type NotificationPrompt,
 } from "./prompts";
 import { batteryPercent, isPluggedIn, MAX_TRIGGER_PERCENT, MIN_TRIGGER_PERCENT, type BatteryTrigger, type BatteryTriggers } from "./batteryTriggers";
+import { DEFAULT_SESSION_MINUTES, MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, type SshSession, type SshSessions } from "./ssh";
+import { sessionFolder } from "./sshClient";
 import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
@@ -46,6 +48,8 @@ import {
 
 /** How long create_place_trigger waits for the phone to confirm it watches a found location. */
 const WATCH_CONFIRM_MS = 10_000;
+/** Reported by Macs whose app can open SSH sessions. */
+const SSH_CAPABILITY = "ssh_open";
 /** A battery reading this fresh is still right, so repeated checks don't wake the phone. */
 const BATTERY_MAX_AGE_S = 30;
 /** A new battery trigger only needs to know roughly where the battery is. */
@@ -65,6 +69,7 @@ Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_
 Mac tools (run by the Agent Utilities menu bar app on the user's Mac, which must be awake and online):
 - Apple Notes (synced with the iPhone via iCloud): list_note_folders, list_notes, search_notes (full text, ranked, with excerpts), get_note (Markdown by default), create_note and update_note (Markdown in; append, prepend, replace or exact find-and-replace edits), move_note, delete_note (to Recently Deleted), create_note_folder, rename_note_folder, delete_note_folder, show_note.
 - Messages, read-only (iMessage, SMS and RCS history synced to the Mac): list_chats, search_messages (text plus filters for person, conversation, dates, direction, service, attachments, read state; optional context), get_chat_messages (transcripts with paging), get_message, list_message_attachments, get_unread_messages, get_message_stats. People can be named by contact name, phone number or email. Never quote private messages beyond what the user asked for.
+- SSH: open_ssh_session gives you a temporary, ordinary ssh connection to the Mac, to run commands from your own computer or shell. Dangerous commands are blocked on the Mac; never try to work around a block, ask the user instead.
 Phone tools usually answer within a second or two. If the app needs the user (for example to grant a permission), they get a notification and the call waits for them; errors come back with a code such as permission_needed, denied, feature_disabled, not_found or invalid, plus a message to relay.
 Dates: use ISO 8601 with the user's UTC offset ('YYYY-MM-DD' for all-day); list_devices and get_device_status report the phone's time zone.`;
 
@@ -203,7 +208,7 @@ function outcomeResult(outcome: LocationOutcome): ToolResult {
 
 
 function noDevice(hub: DeviceHub, query: string | undefined, tool: string): ToolResult {
-  const onMac = macCommandNames.has(tool) || hub.toolsets().some(({ toolset }) => tool.startsWith(toolset.prefix));
+  const onMac = macCommandNames.has(tool) || tool === SSH_CAPABILITY || hub.toolsets().some(({ toolset }) => tool.startsWith(toolset.prefix));
   const named = query ? hub.find(query) : undefined;
   let message: string;
   if (named) message = `${named.name} can't run ${tool}. ${onMac ? "It needs the Agent Utilities app on a Mac." : "It needs the Agent Utilities app on an iPhone."} Leave out device to pick one automatically.`;
@@ -482,7 +487,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
   ];
 }
 
-export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJobs) {
+export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJobs, ssh?: SshSessions) {
   const deviceProperty = {
     type: "string",
     description: "Device name or id. Defaults to a device that supports this tool, preferring a connected device.",
@@ -762,6 +767,47 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       },
     },
     {
+      name: "open_ssh_session",
+      title: "Open SSH session",
+      description:
+        "Opens a temporary SSH connection to the user's Mac, so you can run commands on it from your own computer (your cloud computer or sandbox's shell) with a normal ssh: shell commands, scripts, git, builds, scp and sftp. It returns a setup command to run once in your shell, then you use ssh. It works over HTTPS through your server, so it needs no open ports, and follows your environment's proxy settings. " +
+        "Commands run as the user, in their home folder, with their tools on the PATH. The Mac blocks dangerous ones for every command and script: deleting or moving the home folder, its main folders or system folders, erasing disks, firewall and other security settings, administrator commands (sudo), and anything that would keep running or give access after the session. If something is blocked (\"Blocked by Agent Utilities\", or \"Operation not permitted\" on a protected file), don't look for a way around it: tell the user. " +
+        "Be careful with what isn't blocked too: it's the user's real computer. Delete only what they asked you to. The session ends by itself, and everything started in it stops then; close it with close_ssh_session when you're done.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          minutes: {
+            type: "number",
+            minimum: MIN_SESSION_MINUTES,
+            maximum: MAX_SESSION_MINUTES,
+            description: `How long the session lasts. Default ${DEFAULT_SESSION_MINUTES}. Ask for about as long as the task needs.`,
+          },
+          session_id: { type: "string", description: "Give the id of a session you opened to make it last `minutes` from now instead of opening another." },
+          device: { type: "string", description: "The Mac's name or id. Defaults to the one that's connected." },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: async (args, origin) => openSshSession(args ?? {}, origin),
+    },
+    {
+      name: "close_ssh_session",
+      title: "Close SSH session",
+      description: "Ends an SSH session opened with open_ssh_session: its connections close, what was started in it stops, and its key no longer works.",
+      inputSchema: {
+        type: "object",
+        properties: { session_id: { type: "string", description: "The session_id from open_ssh_session." } },
+        required: ["session_id"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      run: async (args) => {
+        const session = ssh?.get(String(args?.session_id ?? ""));
+        if (session) await ssh!.close(session);
+        return jsonResult({ status: "ok", message: session ? "The SSH session is closed." : "That session had already ended." });
+      },
+    },
+    {
       name: "list_devices",
       title: "List devices",
       description:
@@ -1003,6 +1049,55 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         `When the battery gets to ${percent}%, the event's data has the level, the time and your note. ` +
         (repeat ? "It fires every time until cancelled." : "It fires once; afterwards you can end the subscription."),
       notes: notes.length ? notes : undefined,
+    });
+  }
+
+  async function openSshSession(args: Record<string, any>, origin: string): Promise<ToolResult> {
+    if (!ssh) return jsonResult({ status: "error", code: "unavailable", message: "This server doesn't offer SSH sessions." }, true);
+    const minutes = args.minutes === undefined ? DEFAULT_SESSION_MINUTES : Number(args.minutes);
+    if (!(minutes >= MIN_SESSION_MINUTES && minutes <= MAX_SESSION_MINUTES)) {
+      return jsonResult({ status: "error", code: "invalid", message: `minutes must be from ${MIN_SESSION_MINUTES} to ${MAX_SESSION_MINUTES}.` }, true);
+    }
+    const existing = args.session_id === undefined ? undefined : ssh.get(String(args.session_id));
+    if (args.session_id !== undefined && !existing) {
+      return jsonResult({ status: "error", code: "not_found", message: "That session has ended. Call open_ssh_session without session_id for a new one." }, true);
+    }
+    const device = existing ? hub.device(existing.deviceId) : hub.find(args.device, SSH_CAPABILITY);
+    if (!device) {
+      const mac = args.device === undefined ? hub.list().find((d) => d.platform === "macOS") : hub.find(args.device);
+      if (mac?.platform !== "macOS") return noDevice(hub, args.device, SSH_CAPABILITY);
+      return jsonResult({ status: "error", code: "unavailable", device: mac.name, message: `Agent Utilities on ${mac.name} is too old for SSH sessions. Ask the user to update it.` }, true);
+    }
+    if (!hub.isConnected(device.id)) {
+      return jsonResult({ status: "error", code: "offline", device: device.name, message: `${device.name} is offline or asleep. Ask the user to wake it and check that Agent Utilities is running.` }, true);
+    }
+    const opened = existing ? await ssh.extend(existing, minutes) : await ssh.open(device, minutes);
+    if (!opened.ok) return jsonResult({ status: "error", code: opened.code, device: device.name, message: opened.message }, true);
+    return jsonResult(describeSshSession(opened.session, device, origin, Boolean(existing)));
+  }
+
+  function describeSshSession(session: SshSession, device: DeviceRecord, origin: string, extended: boolean) {
+    const folder = sessionFolder(session);
+    const timeZone = isValidTimeZone(device.timeZone) ? device.timeZone : "UTC";
+    return strip({
+      status: "ok",
+      session_id: session.id,
+      device: device.name,
+      user: session.user,
+      expires: formatInZone(session.expires, timeZone),
+      setup: extended ? undefined : `curl -fsS ${origin}/ssh/${session.id}/setup -o /tmp/mac-ssh.sh && sh /tmp/mac-ssh.sh`,
+      run: `ssh -F ${folder}/config mac '<command>'`,
+      script: `ssh -F ${folder}/config mac 'zsh -s' < script.sh`,
+      copy: `scp -F ${folder}/config mac:'~/Desktop/file.txt' . (and the other way round)`,
+      next_steps: extended
+        ? "Nothing to set up again: the same ssh command keeps working until the new time."
+        : "Run the setup command once in your own computer's shell, then use the run command for anything on the Mac. The setup script is short: read it first if you like. It makes a key pair on your computer and only that key can use this session.",
+      tips: [
+        "Commands share one connection, so many small ones are fine. Exit codes, stdin and stdout work as usual.",
+        "For something long, start it with nohup … > log 2>&1 & and check the log, so a dropped connection doesn't stop it. Everything started in the session stops when the session ends: extend it (open_ssh_session with session_id) if the work needs longer.",
+        "sudo isn't available, and osascript can't control the Terminal app.",
+        "brew install, swift build and xcodebuild work as usual. Other tools that start a macOS sandbox of their own can't inside the session: start Chrome and Electron apps with --no-sandbox.",
+      ],
     });
   }
 
@@ -1665,9 +1760,9 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         try {
           const args = message.params?.arguments ?? {};
           // Browser, media and notification calls (and the note of a battery trigger, often a message to send) can carry
-          // sensitive text or files: log which arguments came, not their values.
+          // sensitive text or files, and an SSH session's id is its key: log which arguments came, not their values.
           const shown =
-            tool.name.startsWith("browser_") || ["download_media", "send_notification", "create_battery_trigger"].includes(tool.name)
+            tool.name.startsWith("browser_") || ["download_media", "send_notification", "create_battery_trigger", "open_ssh_session", "close_ssh_session"].includes(tool.name)
               ? Object.keys(args).join(",")
               : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);

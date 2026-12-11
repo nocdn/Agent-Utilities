@@ -48,20 +48,29 @@ final class Connection: ObservableObject {
     session?.cancel()
     socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
-    let token = Credential.load()
-    guard let raw = defaults.string(forKey: "server").flatMap(ServerAddress.normalize),
-      var url = URLComponents(string: raw),
-      url.scheme == "https", url.host != nil, url.user == nil, url.password == nil, !token.isEmpty
+    var token = Credential.load()
+    var raw = defaults.string(forKey: "server").flatMap(ServerAddress.normalize)
+    var allowed = "https"
+    #if DEBUG
+      // A server on this Mac, for testing (see AGENTS.md).
+      let environment = ProcessInfo.processInfo.environment
+      if let test = environment["AU_TEST_SERVER"], test.hasPrefix("http://127.0.0.1:") {
+        (raw, allowed, token) = (test, "http", environment["AU_TEST_TOKEN"] ?? "")
+      }
+    #endif
+    guard let raw, var url = URLComponents(string: raw),
+      url.scheme == allowed, url.host != nil, url.user == nil, url.password == nil, !token.isEmpty
     else {
       status = "Set an HTTPS server URL and access token."
       return
     }
-    url.scheme = "wss"
+    url.scheme = allowed == "https" ? "wss" : "ws"
+    url.query = nil
+    url.fragment = nil
+    let base = url.url
     url.path =
       url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
       ? "/device/ws" : url.path.trimmingSuffix("/") + "/device/ws"
-    url.query = nil
-    url.fragment = nil
     guard let endpoint = url.url else {
       status = "Invalid server URL"
       return
@@ -96,6 +105,8 @@ final class Connection: ObservableObject {
               online = true
               delay = 1
               for item in json["pending"] as? [Object] ?? [] { accept(item, ws) }
+            } else if json["type"] as? String == "ssh_connect", let base {
+              RemoteShell.shared.connect(json, server: base, token: token)
             } else {
               accept(json, ws)
             }
@@ -172,6 +183,7 @@ final class Connection: ObservableObject {
     var features = await Task.detached { MacFeatures.report() }.value
     let browser = BrowserMonitor.shared
     features["browser"] = browser.report()
+    features["ssh"] = RemoteShell.shared.report()
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     return [
       "type": type,
@@ -181,10 +193,11 @@ final class Connection: ObservableObject {
         "systemVersion": ProcessInfo.processInfo.operatingSystemVersionString,
         "timeZone": TimeZone.current.identifier,
       ],
-      "capabilities": Notes.commands + Messages.commands + browser.capabilities,
+      "capabilities": Notes.commands + Messages.commands + browser.capabilities + RemoteShell.commands,
       // Tools this Mac defines itself: browse's, listed by the server as browser_*.
       "toolsets": browser.toolsets,
       "permissions": ["features": features],
+      "ssh": RemoteShell.shared.openSessions(),
     ]
   }
 
@@ -222,6 +235,8 @@ final class Connection: ObservableObject {
         if cmd.hasPrefix(Browse.prefix) {
           // Browser calls run side by side (several agents, several tabs) and can wait minutes for the user.
           result = try await Browse.run(cmd, params, id: id)
+        } else if RemoteShell.commands.contains(cmd) {
+          result = try await RemoteShell.shared.run(cmd, params)
         } else {
           result = try await withCheckedThrowingContinuation { continuation in
             worker.async {
