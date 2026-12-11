@@ -141,6 +141,82 @@ test("fixes near a place after a long gap keep the stay going instead of making 
   expect(timeline[0]).toMatchObject({ kind: "stay", source: "points", start: day - 5 * HOUR, end: null });
 });
 
+test("rough fixes stay out of routes and stays, but still show that the user left", () => {
+  const day = Date.UTC(2026, 11, 7);
+  const point = (minutes: number, place: { lat: number; lon: number }, accuracy: number) => ({
+    t: day + 9 * HOUR + minutes * MIN, ...place, accuracy, source: "update", received: 0,
+  });
+  const far = { lat: HOME.lat + 0.05, lon: HOME.lon }; // about 5.5 km away
+  const build = (points: ReturnType<typeof point>[]) => buildTimeline({ from: day, to: day + 12 * HOUR, now: day + 12 * HOUR, points, visits: [] });
+
+  // Underground halfway: the tower's guess 5 km off the line doesn't lengthen the journey.
+  const good = [point(0, HOME, 8), point(10, { lat: (HOME.lat + WORK.lat) / 2, lon: (HOME.lon + WORK.lon) / 2 }, 12), point(20, WORK, 8)];
+  const journey = (entries: any[]) => entries.find((e) => e.kind === "move");
+  const clean = journey(build(good));
+  const withRough = journey(build([good[0]!, point(5, far, 2900), good[1]!, good[2]!]));
+  expect(withRough.distance).toBeCloseTo(clean.distance, 5);
+  expect(withRough.points).toBe(clean.points);
+
+  // Two hours with nothing but a rough fix isn't a stay at the tower's guess...
+  expect(build([point(0, HOME, 8), point(5, far, 1400), point(125, WORK, 8)]).filter((e) => e.kind === "stay" && e.lat === far.lat)).toEqual([]);
+  // ...a rough fix that could still be at the place doesn't end the stay, one that can't does.
+  const stayEnd = (rough: ReturnType<typeof point>) => (build([point(0, HOME, 8), rough, point(180, WORK, 8)]).find((e) => e.kind === "stay") as any).end;
+  expect(stayEnd(point(60, far, 5200))).toBe(day + 12 * HOUR);
+  expect(stayEnd(point(60, far, 1400))).toBe(day + 10 * HOUR);
+});
+
+test("a range starts from the last good point, not a rough one", () => {
+  const history = new LocationHistory(join(tempDir(), "history.sqlite"), 0);
+  history.addPoint("phone", { t: 1000, ...HOME, accuracy: 10, source: "update" });
+  history.addPoint("phone", { t: 2000, ...WORK, accuracy: 1414, source: "update" });
+  expect(history.pointBefore("phone", 3000)).toMatchObject({ t: 1000 });
+  expect(history.points("phone", 0, 3000)).toHaveLength(2);
+});
+
+test("a rough fix is followed by one silent push, unless a good fix comes first", async () => {
+  const setup = () => {
+    const dir = tempDir();
+    const pushes: any[] = [];
+    const apns = { send: async (_t: string, _e: string, payload: any, options: any) => (pushes.push({ payload, options }), { ok: true, status: 200 }) };
+    const hub = new DeviceHub(dir, apns as any, LocationHistory.open(dir, 0));
+    hub.roughRetryDelayMs = 20;
+    hub.handleMessage({
+      type: "hello", device: { id: "phone", name: "iPhone", platform: "iOS" },
+      permissions: { historyEnabled: true }, push: { token: "abc", environment: "sandbox" },
+    });
+    const fix = (accuracy: number, secondsAgo = 0) =>
+      hub.handleMessage({
+        type: "location", deviceId: "phone", source: "update",
+        location: { latitude: HOME.lat, longitude: HOME.lon, horizontalAccuracy: accuracy, timestamp: new Date(Date.now() - secondsAgo * 1000).toISOString() },
+      });
+    return { pushes, fix };
+  };
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 60));
+
+  const rough = setup();
+  rough.fix(1414, 3);
+  rough.fix(1000, 1);
+  await wait();
+  expect(rough.pushes).toHaveLength(1);
+  expect(rough.pushes[0]).toMatchObject({ payload: { kind: "refix" }, options: { pushType: "background", ttlSeconds: 0 } });
+  // At most two an hour.
+  for (let i = 0; i < 3; i++) {
+    rough.fix(900);
+    await wait();
+  }
+  expect(rough.pushes).toHaveLength(2);
+
+  const recovered = setup();
+  recovered.fix(1414, 2);
+  recovered.fix(12);
+  const late = setup();
+  late.fix(1414, 900);
+  const fine = setup();
+  fine.fix(199);
+  await wait();
+  expect([recovered.pushes, late.pushes, fine.pushes]).toEqual([[], [], []]);
+});
+
 function config(dataDir: string): Config {
   return {
     port: 0, host: "127.0.0.1", dataDir, authToken: "t", authTokenSource: "env", apns: null,

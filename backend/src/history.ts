@@ -10,6 +10,17 @@ import { distanceMeters } from "./geo";
  * device and time, so the phone can safely resend a queued batch.
  */
 
+/**
+ * Fixes worse than this are rough: a cell tower's guess when the phone had no GPS or Wi-Fi (the Tube), often
+ * kilometres off. They're stored, but never drawn into a route or used as where a stay was. The phone's
+ * `LocationHistoryRecorder.roughAbove` is the same number.
+ */
+export const ROUGH_ACCURACY_M = 200;
+
+export function isRough(fix: { accuracy?: number }): boolean {
+  return (fix.accuracy ?? 0) > ROUGH_ACCURACY_M;
+}
+
 export interface HistoryPoint {
   /** When the phone took the fix (ms since epoch). */
   t: number;
@@ -19,7 +30,7 @@ export interface HistoryPoint {
   altitude?: number;
   speed?: number;
   course?: number;
-  /** update (significant change) | request (agent asked) | manual | visit */
+  /** update (significant change) | geofence (moving geofence) | retry (after a rough fix) | request (agent asked) | manual */
   source: string;
   /** A short address, when the phone looked one up for this fix. */
   place?: string;
@@ -203,9 +214,9 @@ export class LocationHistory {
       .all(deviceId, from, to) as Row[]).map(toPoint);
   }
 
-  /** The newest point before a time (where the user was when a range starts). */
+  /** The newest point before a time (where the user was when a range starts), leaving out rough ones. */
   pointBefore(deviceId: string, time: number): HistoryPoint | undefined {
-    const row = this.db.query("SELECT * FROM points WHERE device_id = ? AND t < ? ORDER BY t DESC LIMIT 1").get(deviceId, time) as Row | null;
+    const row = this.db.query("SELECT * FROM points WHERE device_id = ? AND t < ? AND coalesce(accuracy, 0) <= ? ORDER BY t DESC LIMIT 1").get(deviceId, time, ROUGH_ACCURACY_M) as Row | null;
     return row ? toPoint(row) : undefined;
   }
 

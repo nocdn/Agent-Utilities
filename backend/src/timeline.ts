@@ -1,5 +1,5 @@
 import { distanceMeters, formatInZone, parseTime, startOfDay } from "./geo";
-import type { HistoryPoint, HistoryVisit } from "./history";
+import { isRough, type HistoryPoint, type HistoryVisit } from "./history";
 
 /** Ready-made ranges for get_location_history. Days follow the phone's time zone. */
 export const RANGE_PRESETS = [
@@ -178,6 +178,8 @@ export function buildTimeline(input: {
   const series = [...(input.before ? [input.before] : []), ...points];
   for (let i = 0; i < series.length; i++) {
     const point = series[i]!;
+    // A rough fix can show the user left (it's far away even allowing for its error), but not where they stayed.
+    if (isRough(point)) continue;
     let j = i + 1;
     while (j < series.length && distanceMeters(asCoordinate(series[j]!), asCoordinate(point)) <= Math.max(LEFT_PLACE_METERS, (series[j]!.accuracy ?? 0) * 1.5)) j++;
     const stayEnd = j < series.length ? series[j]!.t : null;
@@ -208,7 +210,8 @@ export function buildTimeline(input: {
   let cursor = from;
   let previous: Stay | undefined;
   const addMove = (moveStart: number, moveEnd: number, next?: Stay) => {
-    const inside = points.filter((p) => p.t >= moveStart && p.t <= moveEnd);
+    // Rough fixes would zigzag the route and inflate its distance.
+    const inside = points.filter((p) => p.t >= moveStart && p.t <= moveEnd && !isRough(p));
     const path = [
       ...(previous ? [{ latitude: previous.lat, longitude: previous.lon }] : []),
       ...inside.map(asCoordinate),

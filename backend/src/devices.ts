@@ -4,7 +4,7 @@ import type { ServerWebSocket } from "bun";
 import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 import { distanceMeters } from "./geo";
-import type { LocationHistory } from "./history";
+import { isRough, type LocationHistory } from "./history";
 import { sanitizePlaces, type PlaceTriggers, type SavedPlace } from "./places";
 import type { NotificationPrompts, PromptOption } from "./prompts";
 
@@ -20,6 +20,10 @@ export interface DevicePermissions {
   /** The owner keeps a location history (Settings → Location history). Older builds don't send it. */
   historyEnabled?: boolean;
   notificationsAuthorized?: boolean;
+  /** Settings → Location access: show a receipt when an agent reads the location. Off unless the app says so. */
+  notifyOnLocationAccess?: boolean;
+  /** Settings → Location requests: false means never ask the owner to tap for a location. Older builds don't send it. */
+  notifyOnLocationRequest?: boolean;
   /** Per-feature switches and permission states reported by the app, e.g. { reminders: "fullAccess" }. */
   features?: Record<string, { enabled?: boolean; authorization?: string }>;
 }
@@ -177,6 +181,12 @@ export class DeviceHub {
   private sockets = new Map<string, DeviceSocket>();
   private pending = new Map<string, PendingRequest>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Devices whose last history fix was rough, waiting to be asked for a better one. */
+  private roughRetries = new Map<string, ReturnType<typeof setTimeout>>();
+  /** When each device was last asked, to stay inside iOS's small budget of silent pushes. */
+  private roughRetriesSent = new Map<string, number[]>();
+  /** How long after a rough fix to ask again: time to come back above ground, well before iOS's next update (5 min). */
+  roughRetryDelayMs = 75_000;
   private statePath: string;
 
   constructor(
@@ -415,6 +425,7 @@ export class DeviceHub {
     if (device) device.lastSeenAt = nowIso();
     this.scheduleSave();
     this.recordPoint(deviceId, fix, raw.address);
+    if (device) this.followRoughFix(device, fix);
     return fix;
   }
 
@@ -545,6 +556,43 @@ export class DeviceHub {
     this.handleFailedPush(device, result);
   }
 
+  /**
+   * A rough fix (no GPS or Wi-Fi where the phone was) gets one more try a little later. A suspended app can't wake
+   * itself, so the server does it with a silent push, unless a good fix arrives first. iOS allows only a few silent
+   * pushes an hour and agents' location requests need them too, so it asks at most twice an hour.
+   */
+  private followRoughFix(device: DeviceRecord, fix: LocationFix) {
+    const age = Date.now() - Date.parse(fix.timestamp);
+    if (age > 2 * 60_000) return; // Uploaded late: it says nothing about where the phone is now.
+    if (!isRough({ accuracy: fix.horizontalAccuracy })) {
+      clearTimeout(this.roughRetries.get(device.id));
+      this.roughRetries.delete(device.id);
+      return;
+    }
+    if (!this.apns || !device.push || !this.recordsHistory(device.id) || this.roughRetries.has(device.id)) return;
+    const recent = (this.roughRetriesSent.get(device.id) ?? []).filter((at) => Date.now() - at < 3_600_000);
+    if (recent.length >= 2) return;
+    const timer = setTimeout(() => {
+      this.roughRetries.delete(device.id);
+      void this.sendRoughRetry(device.id, recent);
+    }, this.roughRetryDelayMs);
+    timer.unref?.();
+    this.roughRetries.set(device.id, timer);
+  }
+
+  private async sendRoughRetry(deviceId: string, recent: number[]) {
+    const device = this.devices.get(deviceId);
+    if (!device?.push || !this.apns) return;
+    this.roughRetriesSent.set(deviceId, [...recent, Date.now()]);
+    const result = await this.apns.send(device.push.token, device.push.environment, { aps: { "content-available": 1 }, kind: "refix" }, {
+      pushType: "background",
+      priority: 5,
+      ttlSeconds: 0,
+    });
+    log(`background push to ${device.name} (refix): ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
+    this.handleFailedPush(device, result);
+  }
+
   /** Waits until the phone reports that it watches this found location. */
   async waitForWatching(deviceId: string, locationId: string, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
@@ -668,7 +716,8 @@ export class DeviceHub {
           }, silentDelay),
         );
       }
-      timers.push(
+      const mayAsk = isCommand || device.permissions.notifyOnLocationRequest !== false;
+      if (mayAsk) timers.push(
         setTimeout(async () => {
           if (!isWaiting()) return;
           const sent = await this.push(device, "alert", request);
@@ -797,6 +846,22 @@ export class DeviceHub {
       deliveries,
       latencyMs,
     };
+  }
+
+  /**
+   * A receipt for an agent reading a location the server already had (live fixes get theirs from the phone).
+   * Only when the owner asked for them in the app; never delays or fails the read itself.
+   */
+  noteLocationRead(device: DeviceRecord, body: string) {
+    if (device.permissions.notifyOnLocationAccess !== true || !this.apns || !device.push) return;
+    const payload = {
+      aps: { alert: { title: "Location shared", body }, "mutable-content": 1, "thread-id": "location-shared" },
+      kind: "location_read",
+    };
+    this.apns
+      .send(device.push.token, device.push.environment, payload, { pushType: "alert", priority: 10, ttlSeconds: 3600, collapseId: "receipt-location-shared" })
+      .then((result) => this.handleFailedPush(device, result))
+      .catch((error) => log(`location receipt to ${device.name} failed: ${String(error)}`));
   }
 
   /** Shows a notification from an agent on the device. Doesn't need the app to be running. */

@@ -1,11 +1,20 @@
 import Intents
 import UserNotifications
 
-/// Turns a notification into an iOS communication notification: the round bell avatar on the left with the
+/// Turns a notification into an iOS communication notification: a round avatar (a purple bell for agent messages,
+/// a green pin for location and places, an orange list for reminders, a blue cloud for downloads) on the left with the
 /// app icon as a small badge, like a message from a person in Signal or Messages.
 enum CommunicationStyle {
     /// Avatars are bundled in both the application and its notification extension.
-    enum Avatar: String { case bell, download }
+    enum Avatar: String {
+        case bell, download, location, reminder
+
+        /// Keeps senders with different avatars apart, so iOS never reuses one's image for another.
+        var senderPrefix: String { self == .bell ? "agent" : rawValue }
+
+        /// The avatar for a command's receipt or permission prompt; nil keeps the plain app icon.
+        static func command(_ name: String) -> Avatar? { name.contains("reminder") ? .reminder : nil }
+    }
 
     private static func load(_ avatar: Avatar) -> INImage? {
         Bundle.main.url(forResource: avatar.rawValue, withExtension: "png")
@@ -16,7 +25,7 @@ enum CommunicationStyle {
     static func apply(to content: UNNotificationContent, sender name: String, avatar: Avatar = .bell) async -> UNNotificationContent {
         let displayName = name.isEmpty ? "Agent" : name
         let image = load(avatar)
-        let identifier = (avatar == .bell ? "agent:" : "download:") + displayName
+        let identifier = "\(avatar.senderPrefix):\(displayName)"
         let sender = INPerson(
             personHandle: INPersonHandle(value: identifier, type: .unknown),
             nameComponents: nil,

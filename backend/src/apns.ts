@@ -6,7 +6,7 @@ export type ApnsEnvironment = "sandbox" | "production";
 export interface PushOptions {
   pushType: "alert" | "background";
   priority: 5 | 10;
-  /** Seconds the push stays deliverable. */
+  /** Seconds the push stays deliverable. 0: try once, never store it (a stored push can displace another one). */
   ttlSeconds?: number;
   collapseId?: string;
 }
@@ -108,7 +108,7 @@ export class Apns {
       "apns-topic": this.config.topic,
       "apns-push-type": options.pushType,
       "apns-priority": String(options.priority),
-      "apns-expiration": String(Math.floor(Date.now() / 1000) + (options.ttlSeconds ?? 300)),
+      "apns-expiration": options.ttlSeconds === 0 ? "0" : String(Math.floor(Date.now() / 1000) + (options.ttlSeconds ?? 300)),
       "content-type": "application/json",
       "content-length": Buffer.byteLength(body),
     };

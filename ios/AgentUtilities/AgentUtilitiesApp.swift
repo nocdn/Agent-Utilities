@@ -72,6 +72,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 }
             }
         }
+        if ProcessInfo.processInfo.arguments.contains("-AUTestRough") {
+            // A cell tower's guess, as underground. Clear the simulated location first, or it's improved right away.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                let guess = CLLocation(coordinate: .init(latitude: 51.55, longitude: -0.12), altitude: 0, horizontalAccuracy: 1_414, verticalAccuracy: -1, timestamp: Date())
+                await LocationHistoryRecorder.shared.record([guess])
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-AUTestVisit") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(4))
@@ -129,6 +137,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             DiagnosticsLog.log("remote notification wake watch")
             Task {
                 await AgentConnection.shared.wake()
+                completionHandler(.newData)
+            }
+            return
+        }
+        if kind == "refix" {
+            // The last point was rough (no GPS there): the server asks for a better one a minute later.
+            DiagnosticsLog.log("remote notification wake refix")
+            Task {
+                await LocationHistoryRecorder.shared.retryRoughFix()
                 completionHandler(.newData)
             }
             return

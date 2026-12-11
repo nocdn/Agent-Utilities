@@ -63,6 +63,8 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.backgroundEnabled, store: AppSettings.defaults) private var backgroundEnabled = false
     @AppStorage(SettingsKey.historyEnabled, store: AppSettings.defaults) private var historySwitch = true
     @AppStorage(SettingsKey.notifyOnRequest, store: AppSettings.defaults) private var notifyOnRequest = false
+    @AppStorage(SettingsKey.notifyOnLocationAccess, store: AppSettings.defaults) private var notifyOnLocationAccess = false
+    @AppStorage(SettingsKey.notifyOnLocationRequest, store: AppSettings.defaults) private var notifyOnLocationRequest = true
     @AppStorage(SettingsKey.mediaProxyEnabled, store: AppSettings.defaults) private var mediaProxyEnabled = false
     @ObservedObject private var mediaProxy = MediaProxy.shared
     @AppStorage(SettingsKey.serverURL, store: AppSettings.defaults) private var serverURL = ""
@@ -125,16 +127,39 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(sharingEnabled == false || backgroundEnabled == false)
+                }
 
-                    Toggle(isOn: $notifyOnRequest) {
+                Section {
+                    Toggle(isOn: $notifyOnLocationAccess) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Notify me on every request")
-                            Text("Show a notification each time an agent receives your location or changes your reminders. Agents only reading your data never notify you.")
+                            Text("Location access")
+                            Text("Tell me each time an agent reads my location: where I am now, my last known location, my places or my location history.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .disabled(sharingEnabled == false)
+
+                    Toggle(isOn: $notifyOnLocationRequest) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Location requests")
+                            Text("Ask me to tap when an agent wants my location and the app can't get it by itself. With this off, those requests fail.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(sharingEnabled == false)
+
+                    Toggle(isOn: $notifyOnRequest) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Reminder changes")
+                            Text("Tell me each time an agent adds, changes, completes or deletes a reminder.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Notifications")
                 }
 
                 Section {
@@ -340,6 +365,11 @@ struct SettingsView: View {
             .onChange(of: notifyOnRequest) { _, enabled in
                 if enabled { Task { await Notifier.requestAuthorization() } }
             }
+            .onChange(of: notifyOnLocationAccess) { _, enabled in
+                if enabled { Task { await Notifier.requestAuthorization() } }
+                AgentConnection.shared.settingsChanged()
+            }
+            .onChange(of: notifyOnLocationRequest) { _, _ in AgentConnection.shared.settingsChanged() }
             .onChange(of: remindersEnabled) { _, enabled in featureChanged(.reminders, enabled: enabled) }
             .onChange(of: contactsEnabled) { _, enabled in featureChanged(.contacts, enabled: enabled) }
             .onChange(of: motionEnabled) { _, enabled in featureChanged(.motion, enabled: enabled) }

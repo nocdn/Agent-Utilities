@@ -4,6 +4,7 @@ import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./de
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
 import { distanceMeters, formatInZone, isValidTimeZone } from "./geo";
+import { isRough, ROUGH_ACCURACY_M } from "./history";
 import {
   DEFAULT_LOCATION_RADIUS,
   findPlace,
@@ -506,6 +507,8 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
           maxAgeMs: maxAgeSeconds * 1000,
           userResponseMs: config.userResponseMs,
         });
+        const stored = outcome.status === "ok" ? outcome.cached : Boolean(outcome.lastKnown);
+        if (stored) hub.noteLocationRead(device, "An agent read your last known location.");
         return outcomeResult(outcome);
       },
     },
@@ -530,6 +533,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
             true,
           );
         }
+        hub.noteLocationRead(device, "An agent read your last known location.");
         return jsonResult({ status: "ok", device: device.name, source: fix.source, ...strip(describeFix(fix)) });
       },
     },
@@ -1080,6 +1084,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     if (places.length && device.history?.placesMonitored === 0) {
       notes.push(`${device.name} isn't watching its places right now: it needs "Update location in the background" on and location access set to Always.`);
     }
+    if (places.length) hub.noteLocationRead(device, "An agent read your saved places and whether you're at one.");
     if (!hub.triggers!.configured) notes.push("Place triggers aren't set up on this server, so create_place_trigger is unavailable.");
     return jsonResult({
       status: "ok",
@@ -1224,7 +1229,9 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       return jsonResult({ status: "error", code: "history_off", device: device.name, message: why }, true);
     }
 
+    hub.noteLocationRead(device, "An agent read your location history.");
     const points = store.points(device.id, range.from, range.to);
+    const rough = points.filter(isRough).length;
     const visits = store.visits(device.id, range.from, range.to);
     const before = store.pointBefore(device.id, range.from);
     const latestStart = Math.max(range.from, ...visits.map((v) => v.arrival ?? v.departure ?? 0));
@@ -1250,6 +1257,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     const notes: string[] = [
       "Recorded from the iPhone's low-power location updates: a point every few hundred metres of movement (about once a minute in a car, from a geofence that moves with the user) and on arriving at or leaving a place. Few points while the user stays put is normal; journey distances join the points with straight lines, so real routes are a little longer.",
     ];
+    if (rough) notes.push(`${rough} point(s) were rough guesses (worse than ±${ROUGH_ACCURACY_M} m, usually underground or without signal). They're left out of routes and distances, and marked rough in points.`);
     if (!recording) notes.push(`Recording is off on ${device.name} right now; this is what was recorded before it was turned off.`);
     if (stats.firstAt !== undefined && range.from < stats.firstAt) notes.push(`The history starts at ${time(stats.firstAt)}; nothing was recorded before that.`);
     if (timeline.length > MAX_ENTRIES) notes.push(`Only the latest ${MAX_ENTRIES} of ${timeline.length} timeline entries are shown; ask for a shorter range for the rest.`);
@@ -1266,6 +1274,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         moves: timeline.filter((e) => e.kind === "move").length,
         distance_km: Math.round(distance / 10) / 100,
         points: points.length,
+        rough_points: rough || undefined,
         visits: visits.length,
       },
       top_places: topPlaces(timeline, end).map((p) =>
@@ -1288,6 +1297,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
               latitude: Math.round(p.lat * 1e5) / 1e5,
               longitude: Math.round(p.lon * 1e5) / 1e5,
               accuracy_meters: p.accuracy === undefined ? undefined : Math.round(p.accuracy),
+              rough: isRough(p) || undefined,
               speed_kmh: p.speed === undefined ? undefined : Math.round(p.speed * 36) / 10,
               source: p.source,
               place: p.place,

@@ -112,6 +112,8 @@ final class AgentConnection: NSObject, ObservableObject {
         await LocationHistoryRecorder.shared.flush()
         await PromptResponseStore.flushPending()
         await CommandExecutor.clearReadNotifications()
+        // On its own: GPS can take a while, and iOS is waiting to hear that a push was handled.
+        Task { await LocationHistoryRecorder.shared.retryRoughFix() }
     }
 
     /// Says hello if the server hasn't heard from the app for a while, which also collects the locations agents
@@ -307,6 +309,8 @@ final class AgentConnection: NSObject, ObservableObject {
                 "backgroundEnabled": AppSettings.backgroundEnabled,
                 "historyEnabled": AppSettings.historyEnabled,
                 "notificationsAuthorized": await Notifier.isAuthorized(),
+                "notifyOnLocationAccess": AppSettings.notifyOnLocationAccess,
+                "notifyOnLocationRequest": AppSettings.notifyOnLocationRequest,
                 "features": CommandExecutor.features(),
             ],
             "history": LocationHistoryRecorder.shared.status,
@@ -378,7 +382,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 try? await Task.sleep(for: .seconds(2))
                 await CommandExecutor.clearReadNotifications()
             } else if AppSettings.notifyOnRequest, isActive == false {
-                Notifier.postReceipt(summary, thread: "agent-receipts")
+                await Notifier.postReceipt(summary, command: command, thread: "agent-receipts")
             }
             Task { await sendStatus() }
         } catch {
@@ -386,7 +390,7 @@ final class AgentConnection: NSObject, ObservableObject {
             if failure.code == "permission_needed" {
                 // iOS only shows permission prompts in the foreground: ask the owner to open the app.
                 RequestClaims.release(id)
-                Notifier.postCommandPrompt(requestID: id, text: CommandExecutor.prompt(command, params: params, error: failure))
+                await Notifier.postCommandPrompt(requestID: id, command: command, text: CommandExecutor.prompt(command, params: params, error: failure))
                 await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": failure.message])
                 DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
                 return
@@ -427,7 +431,9 @@ final class AgentConnection: NSObject, ObservableObject {
             completed.insert(id)
             await send(["type": "location_error", "requestId": id, "code": "denied",
                         "message": "Location access for Agent Utilities is turned off in iOS Settings."])
-            Notifier.postApprovalNeeded(requestID: id, reason: "Location access is off — tap to fix it.")
+            if AppSettings.notifyOnLocationRequest {
+                await Notifier.postApprovalNeeded(requestID: id, reason: "Location access is off — tap to fix it.")
+            }
             return
         case .notDetermined:
             guard isActive else {
@@ -461,7 +467,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 completed.insert(id)
                 Notifier.clearApprovalNotifications()
                 Notifier.clearRequestNotification(id)
-                if AppSettings.notifyOnRequest { Notifier.postShared(address: address?.short ?? address?.city) }
+                if AppSettings.notifyOnLocationAccess { await Notifier.postShared(address: address?.short ?? address?.city) }
             }
         } catch let error as LocationError where error == .denied || error == .restricted {
             completed.insert(id)
@@ -479,7 +485,14 @@ final class AgentConnection: NSObject, ObservableObject {
     }
 
     private func awaitUser(_ id: String, reason: String, detail: String) async {
-        Notifier.postApprovalNeeded(requestID: id, reason: reason)
+        guard AppSettings.notifyOnLocationRequest else {
+            // The owner doesn't want to be asked, so waiting for a tap is pointless: tell the agent why.
+            completed.insert(id)
+            await send(["type": "location_error", "requestId": id, "code": "needs_owner",
+                        "message": "\(detail), and the owner turned off location request notifications. Try again once they've opened the Agent Utilities app."])
+            return
+        }
+        await Notifier.postApprovalNeeded(requestID: id, reason: reason)
         await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": detail])
     }
 

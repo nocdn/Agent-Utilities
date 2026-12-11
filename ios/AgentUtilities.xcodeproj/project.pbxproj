@@ -8,7 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		01B976342B0AE5B90A8AB94C /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
+		070C63DC00624D12248104E2 /* reminder.png in Resources */ = {isa = PBXBuildFile; fileRef = DA98291D0FAB5C48AE286561 /* reminder.png */; };
+		15943E5425C8CA09F9316641 /* location.png in Resources */ = {isa = PBXBuildFile; fileRef = D7AAFB76DDC5D4E132074360 /* location.png */; };
+		22384B32D8ADC3850C25095A /* location.png in Resources */ = {isa = PBXBuildFile; fileRef = D7AAFB76DDC5D4E132074360 /* location.png */; };
 		32F67C6D72C0547B82125481 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
+		33DB5C2ECFBFC2960B548789 /* reminder.png in Resources */ = {isa = PBXBuildFile; fileRef = DA98291D0FAB5C48AE286561 /* reminder.png */; };
 		3548324B355768C8C7120597 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
 		3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7206A0A28DA5C1B59ED854AB /* Notifier.swift */; };
@@ -105,7 +109,9 @@
 		D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAPI.swift; sourceTree = "<group>"; };
 		D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLog.swift; sourceTree = "<group>"; };
 		D5A39D70768C49EFB972E755 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		D7AAFB76DDC5D4E132074360 /* location.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = location.png; sourceTree = "<group>"; };
 		DA9530E1900E0C861CC79378 /* AgentUtilities.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentUtilities.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DA98291D0FAB5C48AE286561 /* reminder.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = reminder.png; sourceTree = "<group>"; };
 		E1A4C2B0179C4E79F24683A2 /* download.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = download.png; sourceTree = "<group>"; };
 		EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPrompt.swift; sourceTree = "<group>"; };
 		FBB851C851A168CFE218F952 /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
@@ -207,7 +213,9 @@
 				D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */,
 				D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */,
 				E1A4C2B0179C4E79F24683A2 /* download.png */,
+				D7AAFB76DDC5D4E132074360 /* location.png */,
 				EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */,
+				DA98291D0FAB5C48AE286561 /* reminder.png */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -323,6 +331,8 @@
 			files = (
 				C94A2B57D368542C7E8AD711 /* bell.png in Resources */,
 				5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */,
+				22384B32D8ADC3850C25095A /* location.png in Resources */,
+				070C63DC00624D12248104E2 /* reminder.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -333,6 +343,8 @@
 				CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */,
 				E8F405B4528A1ECE777C6480 /* bell.png in Resources */,
 				5E33CB208820BDD7CF87CC56 /* download.png in Resources */,
+				15943E5425C8CA09F9316641 /* location.png in Resources */,
+				33DB5C2ECFBFC2960B548789 /* reminder.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

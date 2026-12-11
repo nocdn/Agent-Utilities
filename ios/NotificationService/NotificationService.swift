@@ -2,13 +2,17 @@ import UserNotifications
 
 /// Runs for every visible push from the server (`mutable-content`):
 /// - `agent_message`: a notification an agent sent; shown as a communication notification with the bell avatar
-///   (the only kind that gets it; everything else keeps the plain app icon).
+///   (a green pin for the ones about places).
 /// - `command`: an agent request the app couldn't answer silently (e.g. it was force-quit or iOS held back the
 ///   background push). The extension runs the command itself, reports the result to the server and turns the
 ///   notification into a short receipt ("Reminder added · “Buy milk”"). If it needs a permission only the app
-///   can ask for, the notification asks the owner to tap it instead.
-/// - `location_request`: shown as sent; locations come from the app.
+///   can ask for, the notification asks the owner to tap it instead. Reminders carry the orange list avatar.
+/// - `location_request`: shown as sent, with the green location avatar; locations come from the app.
+/// - `location_read`: an agent read a location the server already had (Settings → Location access); same avatar.
 final class NotificationService: UNNotificationServiceExtension {
+    /// Thread of the server's own place notifications (an arrival or departure the assistant couldn't be told about).
+    private static let placesThread = "place-triggers"
+
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var fallback: UNNotificationContent?
@@ -50,9 +54,10 @@ final class NotificationService: UNNotificationServiceExtension {
         let info = original.userInfo
         switch info["kind"] as? String {
         case "agent_message":
-            let sender = (info["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? original.title
             DiagnosticsLog.log("agent message “\(original.title)”")
-            return await CommunicationStyle.apply(to: original, sender: sender)
+            let avatar: CommunicationStyle.Avatar = original.threadIdentifier == placesThread ? .location : .bell
+            // iOS shows the sender in place of the title, so the title has to be the sender or it's lost.
+            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: avatar)
 
         case "agent_prompt":
             let sender = (info["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? original.title
@@ -69,6 +74,9 @@ final class NotificationService: UNNotificationServiceExtension {
             DiagnosticsLog.log("download proxy invitation")
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .download)
 
+        case "location_request", "location_read":
+            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .location)
+
         case "command":
             let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
             if let outcome = await runCommand(info) {
@@ -81,8 +89,10 @@ final class NotificationService: UNNotificationServiceExtension {
                     content.sound = .default
                 }
             }
-            // Receipts and prompts keep the plain app icon; the bell avatar is only for agent messages.
-            return content
+            // Reads are removed again right away, so they don't need an avatar.
+            guard content.threadIdentifier != CommandExecutor.readsThread,
+                  let avatar = (info["command"] as? String).flatMap(CommunicationStyle.Avatar.command) else { return content }
+            return await CommunicationStyle.apply(to: content, sender: content.title, avatar: avatar)
 
         default:
             return original

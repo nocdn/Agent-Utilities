@@ -8,7 +8,12 @@ enum SettingsKey {
     /// Keep a location history (visits and significant-change points) on the server. Needs background updates.
     static let historyEnabled = "locationHistoryEnabled"
     static let mediaProxyEnabled = "mediaProxyEnabled"
+    /// A receipt each time an agent changes reminders (it covered location too before `notifyOnLocationAccess`).
     static let notifyOnRequest = "notifyOnRequest"
+    /// A receipt each time an agent reads the location: live, last known, history or places. Off by default.
+    static let notifyOnLocationAccess = "notifyOnLocationAccess"
+    /// Ask the owner to tap when the app can't answer a location request by itself. On by default.
+    static let notifyOnLocationRequest = "notifyOnLocationRequest"
     static let serverURL = "serverURL"
     static let authToken = "authToken"
     static let deviceID = "deviceID"
@@ -52,6 +57,8 @@ enum AppSettings {
     /// Whether the app records location history right now.
     static var historyEnabled: Bool { sharingEnabled && backgroundEnabled && historySwitch }
     static var notifyOnRequest: Bool { defaults.bool(forKey: SettingsKey.notifyOnRequest) }
+    static var notifyOnLocationAccess: Bool { defaults.bool(forKey: SettingsKey.notifyOnLocationAccess) }
+    static var notifyOnLocationRequest: Bool { defaults.object(forKey: SettingsKey.notifyOnLocationRequest) as? Bool ?? true }
     /// Agent features default to on: iOS's own permission prompt is the real gate.
     static var remindersEnabled: Bool { defaults.object(forKey: SettingsKey.remindersEnabled) as? Bool ?? true }
     static var contactsEnabled: Bool { defaults.object(forKey: SettingsKey.contactsEnabled) as? Bool ?? true }

@@ -28,7 +28,7 @@ enum Notifier {
     static func identifier(for requestID: String) -> String { String("request-\(requestID)".prefix(64)) }
 
     /// Asks the user to open the app so a waiting location request can be answered.
-    static func postApprovalNeeded(requestID: String, reason: String) {
+    static func postApprovalNeeded(requestID: String, reason: String) async {
         let content = UNMutableNotificationContent()
         content.title = "Location requested"
         content.body = "An agent wants your current location. \(reason)"
@@ -36,11 +36,11 @@ enum Notifier {
         content.threadIdentifier = "location-requests"
         content.interruptionLevel = .timeSensitive
         content.userInfo = ["requestId": requestID, "kind": "location_request"]
-        post(content, id: identifier(for: requestID))
+        await post(content, id: identifier(for: requestID), avatar: .location)
     }
 
     /// Asks the user to open the app so a waiting command can get the permission it needs.
-    static func postCommandPrompt(requestID: String, text: RequestClaims.Summary) {
+    static func postCommandPrompt(requestID: String, command: String, text: RequestClaims.Summary) async {
         let content = UNMutableNotificationContent()
         content.title = text.title
         content.body = text.body
@@ -48,20 +48,25 @@ enum Notifier {
         content.threadIdentifier = "agent-requests"
         content.interruptionLevel = .timeSensitive
         content.userInfo = ["requestId": requestID, "kind": "command"]
-        post(content, id: identifier(for: requestID))
+        await post(content, id: identifier(for: requestID), avatar: .command(command))
     }
 
-    /// Informational receipt after an agent used something (Settings → Notify me on every request).
-    static func postReceipt(_ text: RequestClaims.Summary, thread: String) {
+    /// Informational receipt after an agent changed something (Settings → Reminder changes).
+    static func postReceipt(_ text: RequestClaims.Summary, command: String, thread: String) async {
         let content = UNMutableNotificationContent()
         content.title = text.title
         content.body = text.body
         content.threadIdentifier = thread
-        post(content, id: "receipt-\(thread)")
+        await post(content, id: "receipt-\(thread)", avatar: .command(command))
     }
 
-    static func postShared(address: String?) {
-        postReceipt(.init(title: "Location shared", body: address.map { "An agent received your location: \($0)." } ?? "An agent received your current location."), thread: "location-shared")
+    /// Receipt after an agent received the location (Settings → Location access).
+    static func postShared(address: String?) async {
+        let content = UNMutableNotificationContent()
+        content.title = "Location shared"
+        content.body = address.map { "An agent received your location: \($0)." } ?? "An agent received your current location."
+        content.threadIdentifier = "location-shared"
+        await post(content, id: "receipt-location-shared", avatar: .location)
     }
 
     static func clearRequestNotification(_ requestID: String) {
@@ -92,7 +97,9 @@ enum Notifier {
         }
     }
 
-    private static func post(_ content: UNMutableNotificationContent, id: String) {
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    private static func post(_ content: UNNotificationContent, id: String, avatar: CommunicationStyle.Avatar?) async {
+        var styled = content
+        if let avatar { styled = await CommunicationStyle.apply(to: content, sender: content.title, avatar: avatar) }
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: styled, trigger: nil))
     }
 }

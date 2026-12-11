@@ -87,6 +87,11 @@ final class LocationService: NSObject, ObservableObject {
     /// Regions whose current state was asked for; their next state report goes to `onPlaceEvent`.
     private var pendingStateRequests = Set<String>()
     private var leashArmedAt: Date?
+    /// The moving geofence has fired since it was last armed, so it won't again. Kept across relaunches.
+    private var isLeashSpent: Bool {
+        get { AppSettings.defaults.bool(forKey: "historyLeashSpent") }
+        set { AppSettings.defaults.set(newValue, forKey: "historyLeashSpent") }
+    }
     static let leashID = "au.leash"
     static let placePrefix = "au.place."
     private static let lastStateCheckKey = "placesLastStateCheck"
@@ -273,12 +278,21 @@ final class LocationService: NSObject, ObservableObject {
         region.notifyOnExit = true
         manager.startMonitoring(for: region)
         leashArmedAt = Date()
+        isLeashSpent = false
+    }
+
+    /// After a rough fix (often kilometres off) the geofence stays around the last good point: it fires as soon as iOS
+    /// works out that the phone has left there. If it already fired, a circle as wide as the fix's error replaces it.
+    func keepLeash(afterRough location: CLLocation) {
+        guard isLeashArmed == false || isLeashSpent else { return }
+        moveLeash(to: location, radius: min(location.horizontalAccuracy, 3_000))
     }
 
     private func regionEvent(_ region: CLRegion, kind: String) {
         let location = manager.location
         if region.identifier == Self.leashID {
             guard kind == "leave" else { return }
+            isLeashSpent = true
             // iOS sometimes reports a region it was just given as already left; the next significant change re-arms it.
             if let armed = leashArmedAt, Date().timeIntervalSince(armed) < 20 {
                 DiagnosticsLog.log("history: moving geofence left right after arming; ignored")

@@ -24,6 +24,13 @@ final class LocationHistoryRecorder {
     private let sharpenAbove: CLLocationAccuracy = 25
     /// At most one precise fix this often (the moving geofence wakes the app about once a minute in a car).
     private let sharpFixInterval: TimeInterval = 120
+    /// Fixes worse than this are rough: a cell tower's guess when there's no GPS or Wi-Fi (the Tube), often kilometres
+    /// off. They're sent, but the server (`ROUGH_ACCURACY_M`) keeps them out of routes, they never centre the moving
+    /// geofence, and the app tries again for a better one.
+    private let roughAbove: CLLocationAccuracy = 200
+    /// GPS needs longer to find itself again after being underground.
+    private let roughFixTimeout: TimeInterval = 15
+    private let roughFixInterval: TimeInterval = 30
     private var lastSharpFixAt: Date?
     /// The latest point recorded, for the moving geofence's speed.
     private var lastRecorded: CLLocation?
@@ -32,6 +39,14 @@ final class LocationHistoryRecorder {
         static let lastEventAt = "historyLastEventAt"
         static let lastUploadAt = "historyLastUploadAt"
         static let lastError = "historyLastError"
+        static let roughSince = "historyRoughSince"
+    }
+
+    /// When the latest point turned out rough (or missing) and no good one has followed. Kept across relaunches, so
+    /// whatever wakes the app next can try again.
+    private var roughSince: Date? {
+        get { AppSettings.defaults.object(forKey: Key.roughSince) as? Date }
+        set { AppSettings.defaults.set(newValue, forKey: Key.roughSince) }
     }
 
     private init() {
@@ -65,19 +80,19 @@ final class LocationHistoryRecorder {
     /// Fixes oldest first: from significant-change monitoring (`update`) or the moving geofence (`geofence`).
     func record(_ locations: [CLLocation], source: String = "update") async {
         guard AppSettings.historyEnabled, AppSettings.isServerConfigured, locations.isEmpty == false else { return }
-        let application = UIApplication.shared
-        let task = application.beginBackgroundTask(withName: "LocationHistory")
-        defer { if task != .invalid { application.endBackgroundTask(task) } }
+        let release = stayAwake("LocationHistory")
+        defer { release() }
 
         var fixes = locations
         if let latest = fixes.last, latest.horizontalAccuracy > sharpenAbove, latest.timestamp.timeIntervalSinceNow > -120 {
+            let rough = latest.horizontalAccuracy > roughAbove
             if ProcessInfo.processInfo.isLowPowerModeEnabled {
                 DiagnosticsLog.log("history: Low Power Mode, keeping ±\(Int(latest.horizontalAccuracy))m")
-            } else if let last = lastSharpFixAt, Date().timeIntervalSince(last) < sharpFixInterval {
+            } else if let last = lastSharpFixAt, Date().timeIntervalSince(last) < (rough ? roughFixInterval : sharpFixInterval) {
                 // Took one moments ago; this point can do without.
             } else {
                 lastSharpFixAt = Date()
-                if let better = await LocationService.shared.sharpFix(timeout: 8), better.horizontalAccuracy < latest.horizontalAccuracy {
+                if let better = await LocationService.shared.sharpFix(timeout: rough ? roughFixTimeout : 8), better.horizontalAccuracy < latest.horizontalAccuracy {
                     DiagnosticsLog.log("history: sharpened ±\(Int(latest.horizontalAccuracy))m → ±\(Int(better.horizontalAccuracy))m")
                     fixes[fixes.count - 1] = better
                 } else {
@@ -86,13 +101,58 @@ final class LocationHistoryRecorder {
             }
         }
         // Only a fresh fix moves the geofence: on relaunch iOS first hands over its cached location, which can be
-        // hours old and somewhere else.
-        if let latest = fixes.last, latest.timestamp.timeIntervalSinceNow > -120 {
-            LocationService.shared.moveLeash(to: latest, radius: leashRadius(for: latest))
-            lastRecorded = latest
+        // hours old and somewhere else. When the geofence is left, iOS also hands over the previous significant change
+        // again: moving the geofence back to it would leave the phone outside, and it wouldn't fire again.
+        if let latest = fixes.last, latest.timestamp.timeIntervalSinceNow > -120, latest.timestamp > lastRecorded?.timestamp ?? .distantPast {
+            if latest.horizontalAccuracy > roughAbove {
+                LocationService.shared.keepLeash(afterRough: latest)
+                if roughSince == nil { roughSince = latest.timestamp }
+            } else {
+                LocationService.shared.moveLeash(to: latest, radius: leashRadius(for: latest))
+                lastRecorded = latest
+                roughSince = nil
+            }
         }
         noteEvent()
         await deliver(fixes.map { ["type": "location", "source": source, "location": $0.agentPayload] })
+    }
+
+    /// Another try at a point that came out rough: on the server's nudge (a silent push about a minute later) and on
+    /// any other wake. Does nothing when the latest point is fine.
+    func retryRoughFix() async {
+        guard let since = roughSince, AppSettings.historyEnabled, AppSettings.isServerConfigured else { return }
+        guard Date().timeIntervalSince(since) < 3_600 else {
+            // Too long ago to be worth more GPS; the next movement brings a new point anyway.
+            roughSince = nil
+            return
+        }
+        guard ProcessInfo.processInfo.isLowPowerModeEnabled == false,
+              Date().timeIntervalSince(lastSharpFixAt ?? .distantPast) >= roughFixInterval else { return }
+        let release = stayAwake("LocationHistoryRetry")
+        defer { release() }
+        lastSharpFixAt = Date()
+        guard let fix = await LocationService.shared.sharpFix(timeout: roughFixTimeout), fix.horizontalAccuracy <= roughAbove else {
+            DiagnosticsLog.log("history: retried a rough point, still nothing better")
+            return
+        }
+        // A good point may have come in while this one was on its way.
+        guard roughSince != nil else { return }
+        DiagnosticsLog.log("history: retried a rough point → ±\(Int(fix.horizontalAccuracy))m")
+        await record([fix], source: "retry")
+    }
+
+    /// Asks iOS for time to finish in the background. Call the result when done; if iOS runs out of patience first,
+    /// the time is handed back (an app that keeps it is terminated).
+    private func stayAwake(_ name: String) -> @MainActor () -> Void {
+        let application = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let release: @MainActor @Sendable () -> Void = {
+            guard task != .invalid else { return }
+            application.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = application.beginBackgroundTask(withName: name, expirationHandler: release)
+        return release
     }
 
     /// The moving geofence was left: record where the phone is now (iOS's own fix if it's fresh, else a precise one).
@@ -102,14 +162,14 @@ final class LocationHistoryRecorder {
             await record([location], source: "geofence")
             return
         }
-        let application = UIApplication.shared
-        let task = application.beginBackgroundTask(withName: "LocationHistoryGeofence")
-        defer { if task != .invalid { application.endBackgroundTask(task) } }
+        let release = stayAwake("LocationHistoryGeofence")
+        defer { release() }
         lastSharpFixAt = Date()
         if let fix = await LocationService.shared.sharpFix(timeout: 8) {
             await record([fix], source: "geofence")
         } else {
-            DiagnosticsLog.log("history: no fix after leaving the moving geofence; the next significant change re-arms it")
+            if roughSince == nil { roughSince = Date() }
+            DiagnosticsLog.log("history: no fix after leaving the moving geofence; the next wake tries again")
         }
     }
 
@@ -193,6 +253,7 @@ final class LocationHistoryRecorder {
         }
         noteEvent()
         await deliver([["type": "visit", "visit": payload]])
+        await retryRoughFix()
     }
 
     /// Sends anything still queued (on wake and when the socket connects).
