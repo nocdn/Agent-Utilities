@@ -22,10 +22,20 @@ export interface DevicePermissions {
   notificationsAuthorized?: boolean;
   /** Settings → Location access: show a receipt when an agent reads the location. Off unless the app says so. */
   notifyOnLocationAccess?: boolean;
+  /** Settings → Battery checks: show a receipt when an agent reads the battery. Off unless the app says so. */
+  notifyOnBatteryAccess?: boolean;
   /** Settings → Location requests: false means never ask the owner to tap for a location. Older builds don't send it. */
   notifyOnLocationRequest?: boolean;
   /** Per-feature switches and permission states reported by the app, e.g. { reminders: "fullAccess" }. */
   features?: Record<string, { enabled?: boolean; authorization?: string }>;
+}
+
+export interface BatteryReading {
+  /** 0 to 1, in iOS's 5% steps; -1 when the phone doesn't know. */
+  level?: number;
+  /** charging | full | unplugged | unknown */
+  state?: string;
+  low_power_mode?: boolean;
 }
 
 export interface DeviceRecord {
@@ -35,7 +45,9 @@ export interface DeviceRecord {
   platform?: string;
   systemVersion?: string;
   appVersion?: string;
-  battery?: { level?: number; state?: string };
+  battery?: BatteryReading;
+  /** When the phone last reported its battery (hello or a battery read). */
+  batteryAt?: string;
   timeZone?: string;
   permissions: DevicePermissions;
   push?: { token: string; environment: ApnsEnvironment };
@@ -73,7 +85,7 @@ const LEGACY_IPHONE_CAPABILITIES = new Set([
   "get_current_location", "get_last_known_location", "send_notification", "list_reminder_lists", "list_reminders",
   "get_reminder", "create_reminder", "create_reminders", "update_reminder", "complete_reminder", "delete_reminder",
   "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity",
-  "get_steps", "get_device_status", "get_location_history",
+  "get_steps", "get_device_status", "get_battery_level", "get_location_history",
 ]);
 
 /** Tools served from the server's own records about a phone: any iPhone build can be asked. */
@@ -373,6 +385,7 @@ export class DeviceHub {
       systemVersion: info.systemVersion ?? existing?.systemVersion,
       appVersion: info.appVersion ?? existing?.appVersion,
       battery: message.battery ?? existing?.battery,
+      batteryAt: message.battery ? nowIso() : existing?.batteryAt,
       timeZone: info.timeZone ?? existing?.timeZone,
       capabilities: Array.isArray(message.capabilities) ? message.capabilities.map(String) : existing?.capabilities,
       // A device that sends the field states its toolsets (an empty list removes them); older builds don't send it.
@@ -853,15 +866,33 @@ export class DeviceHub {
    * Only when the owner asked for them in the app; never delays or fails the read itself.
    */
   noteLocationRead(device: DeviceRecord, body: string) {
-    if (device.permissions.notifyOnLocationAccess !== true || !this.apns || !device.push) return;
-    const payload = {
-      aps: { alert: { title: "Location shared", body }, "mutable-content": 1, "thread-id": "location-shared" },
-      kind: "location_read",
-    };
+    if (device.permissions.notifyOnLocationAccess === true) this.sendReceipt(device, "location_read", "Location shared", body, "location-shared");
+  }
+
+  /** The same for a battery reading the server already had. */
+  noteBatteryRead(device: DeviceRecord) {
+    if (device.permissions.notifyOnBatteryAccess === true) {
+      this.sendReceipt(device, "battery_read", "Battery checked", "An agent read your last reported battery level.", "battery-access");
+    }
+  }
+
+  /** `receipt-<thread>` is also the id of the app's own receipts, so only the newest one shows. */
+  private sendReceipt(device: DeviceRecord, kind: string, title: string, body: string, thread: string) {
+    if (!this.apns || !device.push) return;
+    const payload = { aps: { alert: { title, body }, "mutable-content": 1, "thread-id": thread }, kind };
     this.apns
-      .send(device.push.token, device.push.environment, payload, { pushType: "alert", priority: 10, ttlSeconds: 3600, collapseId: "receipt-location-shared" })
+      .send(device.push.token, device.push.environment, payload, { pushType: "alert", priority: 10, ttlSeconds: 3600, collapseId: `receipt-${thread}` })
       .then((result) => this.handleFailedPush(device, result))
-      .catch((error) => log(`location receipt to ${device.name} failed: ${String(error)}`));
+      .catch((error) => log(`${kind} receipt to ${device.name} failed: ${String(error)}`));
+  }
+
+  /** Keeps the reading a battery check just brought back, for checks moments later or while the phone is away. */
+  saveBattery(device: DeviceRecord, raw: unknown) {
+    const reading = raw as BatteryReading | null;
+    if (typeof reading?.level !== "number") return;
+    device.battery = { level: reading.level, state: reading.state, low_power_mode: reading.low_power_mode };
+    device.batteryAt = nowIso();
+    this.scheduleSave();
   }
 
   /** Shows a notification from an agent on the device. Doesn't need the app to be running. */
@@ -964,6 +995,7 @@ function alertText(request: PendingRequest): { title: string; body: string } {
     get_motion_activity: "read your recent motion activity",
     get_steps: "read your step count",
     get_device_status: "check your phone's status",
+    get_battery_level: "check your battery level",
   };
   const action = actions[request.command ?? ""] ?? "run a command";
   return { title: "Agent request", body: `An agent wants to ${action}. Tap to continue.` };

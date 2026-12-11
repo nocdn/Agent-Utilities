@@ -19,7 +19,7 @@ import { always } from "apps/operations/approval"
 const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
-  "notifications (optionally interactive with 2–10 choices), steps, motion, device status) and their MacBook at home (Apple " +
+  "notifications (optionally interactive with 2–10 choices), steps, motion, battery level, device status) and their MacBook at home (Apple " +
   "Notes, Messages, and a real Chrome browser through the browser_* tools). Notifications: prefer plain notifications without " +
   "options by default. Only attach options (2–10 choices) to send_notification when you genuinely need a decision or confirmation " +
   "from the user (for example an approval or a choice that determines what you do next); they appear as native buttons in the iOS " +

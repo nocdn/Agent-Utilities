@@ -311,6 +311,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 "notificationsAuthorized": await Notifier.isAuthorized(),
                 "notifyOnLocationAccess": AppSettings.notifyOnLocationAccess,
                 "notifyOnLocationRequest": AppSettings.notifyOnLocationRequest,
+                "notifyOnBatteryAccess": AppSettings.notifyOnBatteryAccess,
                 "features": CommandExecutor.features(),
             ],
             "history": LocationHistoryRecorder.shared.status,
@@ -352,15 +353,16 @@ final class AgentConnection: NSObject, ObservableObject {
         guard inFlight.contains(id) == false, completed.contains(id) == false else { return }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
+        // Before claiming: an app suspended while holding a claim would keep the extension from answering.
+        let application = UIApplication.shared
+        let backgroundTask = application.beginBackgroundTask(withName: "Command")
+        defer { if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) } }
         guard RequestClaims.claim(id) else {
             // The extension has it. If it finished but couldn't reach the server, deliver its saved result.
             DiagnosticsLog.log("command \(id.prefix(8)) \(command) already claimed")
             if await RequestClaims.deliverSaved(id, waiting: 10) != nil { completed.insert(id) }
             return
         }
-        let application = UIApplication.shared
-        let backgroundTask = application.beginBackgroundTask(withName: "Command")
-        defer { if backgroundTask != .invalid { application.endBackgroundTask(backgroundTask) } }
         let isActive = application.applicationState == .active
         DiagnosticsLog.log("command \(id.prefix(8)) \(command) state=\(application.applicationState.rawValue)")
         lastRequestAt = Date()
@@ -377,6 +379,9 @@ final class AgentConnection: NSObject, ObservableObject {
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             Notifier.clearRequestNotification(id)
             let isRead = CommandExecutor.readOnly.contains(command)
+            if CommandExecutor.batteryReads.contains(command), AppSettings.notifyOnBatteryAccess {
+                await Notifier.postReceipt(summary, command: command, thread: CommandExecutor.batteryThread)
+            }
             if isRead {
                 // The extension may show the passive fallback push a moment later; tidy it away.
                 try? await Task.sleep(for: .seconds(2))

@@ -31,24 +31,30 @@ enum CommandExecutor {
     static let commands: Set<String> = [
         "list_reminder_lists", "list_reminders", "get_reminder", "create_reminder", "create_reminders", "update_reminder",
         "complete_reminder", "delete_reminder", "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
-        "search_locations",
+        "get_battery_level", "search_locations",
     ]
 
     /// Commands that only read data. They never leave a notification behind (their fallback push is passive
     /// and removed once answered); only changes get a receipt.
     static let readOnly: Set<String> = [
         "list_reminder_lists", "list_reminders", "get_reminder", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
-        "search_locations",
+        "get_battery_level", "search_locations",
     ]
+
+    /// Reads that include the battery: these can leave a receipt (Settings → Battery checks).
+    static let batteryReads: Set<String> = ["get_battery_level", "get_device_status"]
+    static let batteryThread = "battery-access"
 
     /// Thread of the passive pushes for read-only commands.
     static let readsThread = "agent-reads"
 
     /// Removes the passive notifications left by read-only commands.
-    static func clearReadNotifications() async {
+    static func clearReadNotifications() async { await clearNotifications(thread: readsThread) }
+
+    static func clearNotifications(thread: String) async {
         let center = UNUserNotificationCenter.current()
         let ids = await center.deliveredNotifications()
-            .filter { $0.request.content.threadIdentifier == readsThread }
+            .filter { $0.request.content.threadIdentifier == thread }
             .map(\.request.identifier)
         if ids.isEmpty == false { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
@@ -70,6 +76,7 @@ enum CommandExecutor {
         case "get_motion_activity": return try await Motion.activity(params, interactive: interactive)
         case "get_steps": return try await Motion.steps(params, interactive: interactive)
         case "get_device_status": return await DeviceStatus.current()
+        case "get_battery_level": return await DeviceInfo.battery
         case "search_locations": return try await LocationSearch.search(params)
         default: throw CommandError(code: "unknown_command", message: "This version of the app doesn't support \(command). Update Agent Utilities.")
         }
@@ -128,6 +135,11 @@ enum CommandExecutor {
             return .init(title: "Steps shared", body: "An agent read your step count (\(result["steps"] as? Int ?? 0) steps).")
         case "get_device_status":
             return .init(title: "Status shared", body: "An agent checked your iPhone's battery and status.")
+        case "get_battery_level":
+            let level = (result["level"] as? Double).flatMap { $0 >= 0 ? "\(Int(($0 * 100).rounded()))%" : nil }
+            let state = ["charging": "charging", "full": "fully charged"][result["state"] as? String ?? ""]
+            let reading = [level, state].compactMap { $0 }.joined(separator: ", ")
+            return .init(title: "Battery checked", body: "An agent checked your battery level\(reading.isEmpty ? "" : " (\(reading))").")
         case "search_locations":
             let query = (params["query"] as? String).map { "“\($0)”" } ?? "a place"
             return .init(title: "Maps searched", body: "An agent looked up \(query) in Apple Maps (\(result["count"] as? Int ?? 0) found).")

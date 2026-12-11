@@ -21,6 +21,7 @@
 		5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		5E33CB208820BDD7CF87CC56 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
+		6AFE96AEAD8F3DD6E6F60E44 /* battery.png in Resources */ = {isa = PBXBuildFile; fileRef = E668829E63C41220A2663BB6 /* battery.png */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		6ECE078625D8E8FEDD830C3E /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */; };
 		7430DAD4EC4FE62608E6D885 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
@@ -39,6 +40,7 @@
 		AAB78E57AFA97638C9BB052A /* MediaProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 929A9A7EB18ADCE536ABADEB /* MediaProxy.swift */; };
 		AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994550786D7F021F84EA0380 /* LocationService.swift */; };
 		B19A50B13BE2C38736805200 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
+		B8D7EEA521FE4D991B5B6B72 /* battery.png in Resources */ = {isa = PBXBuildFile; fileRef = E668829E63C41220A2663BB6 /* battery.png */; };
 		C7DD0D2B13A094CB12BAA812 /* PlacesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 607C6A2E47322A091C0188D8 /* PlacesStore.swift */; };
 		C94A2B57D368542C7E8AD711 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */; };
@@ -113,6 +115,7 @@
 		DA9530E1900E0C861CC79378 /* AgentUtilities.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentUtilities.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA98291D0FAB5C48AE286561 /* reminder.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = reminder.png; sourceTree = "<group>"; };
 		E1A4C2B0179C4E79F24683A2 /* download.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = download.png; sourceTree = "<group>"; };
+		E668829E63C41220A2663BB6 /* battery.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = battery.png; sourceTree = "<group>"; };
 		EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPrompt.swift; sourceTree = "<group>"; };
 		FBB851C851A168CFE218F952 /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
 		FBD0389A0AA315E2359AACFF /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
@@ -207,6 +210,7 @@
 			isa = PBXGroup;
 			children = (
 				47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */,
+				E668829E63C41220A2663BB6 /* battery.png */,
 				029C54D40461B5AB0C764029 /* bell.png */,
 				34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */,
 				00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */,
@@ -329,6 +333,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6AFE96AEAD8F3DD6E6F60E44 /* battery.png in Resources */,
 				C94A2B57D368542C7E8AD711 /* bell.png in Resources */,
 				5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */,
 				22384B32D8ADC3850C25095A /* location.png in Resources */,
@@ -341,6 +346,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */,
+				B8D7EEA521FE4D991B5B6B72 /* battery.png in Resources */,
 				E8F405B4528A1ECE777C6480 /* bell.png in Resources */,
 				5E33CB208820BDD7CF87CC56 /* download.png in Resources */,
 				15943E5425C8CA09F9316641 /* location.png in Resources */,

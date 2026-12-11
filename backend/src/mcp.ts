@@ -45,6 +45,10 @@ import {
 
 /** How long create_place_trigger waits for the phone to confirm it watches a found location. */
 const WATCH_CONFIRM_MS = 10_000;
+/** A battery reading this fresh is still right, so repeated checks don't wake the phone. */
+const BATTERY_MAX_AGE_S = 30;
+/** The notification extension answers in a few seconds if the app can't; after this the phone is off or offline. */
+const BATTERY_TIMEOUT_MS = 15_000;
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version: "1.0.0" };
 
@@ -55,7 +59,7 @@ Use get_location_history for where the user has been: places they stayed (with a
 Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For somewhere that isn't a saved place ("when I get to Chelmsford station"), look it up with find_location first and pass the chosen result's location id. Be certain it's the place the user means: if more than one result could fit, or the request is vague, ask the user to choose and wait for their answer; never guess. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed. Prefer plain notifications without options by default — only attach options (2 to 10 choices) when you genuinely need a decision or confirmation from the user (e.g. an approval or a choice that blocks what to do next). When options are given, they appear in the notification's long-press menu (and in the app sheet if tapped): send_notification waits up to wait_seconds (0–20s, default 15s) for a quick reply, and if still pending returns a prompt_id so you can subscribe to the notification.responded event (filtered by prompt) to be woken whenever they respond later, or poll with get_notification_response.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
-Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer) and get_device_status (battery, network, storage, permissions).
+Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer), get_battery_level (how charged the iPhone is and whether it's charging) and get_device_status (network, storage, thermal state, permissions, and the battery too).
 Mac tools (run by the Agent Utilities menu bar app on the user's Mac, which must be awake and online):
 - Apple Notes (synced with the iPhone via iCloud): list_note_folders, list_notes, search_notes (full text, ranked, with excerpts), get_note (Markdown by default), create_note and update_note (Markdown in; append, prepend, replace or exact find-and-replace edits), move_note, delete_note (to Recently Deleted), create_note_folder, rename_note_folder, delete_note_folder, show_note.
 - Messages, read-only (iMessage, SMS and RCS history synced to the Mac): list_chats, search_messages (text plus filters for person, conversation, dates, direction, service, attachments, read state; optional context), get_chat_messages (transcripts with paging), get_message, list_message_attachments, get_unread_messages, get_message_stats. People can be named by contact name, phone number or email. Never quote private messages beyond what the user asked for.
@@ -110,6 +114,18 @@ function describeFix(fix: LocationFix) {
   };
 }
 
+function describeBattery(device: DeviceRecord) {
+  const { level, state, low_power_mode } = device.battery ?? {};
+  if (level === undefined || level < 0) return undefined;
+  return strip({
+    battery_percent: Math.round(level * 100),
+    state,
+    plugged_in: state === "charging" || state === "full" ? true : state === "unplugged" ? false : undefined,
+    low_power_mode,
+    age_seconds: device.batteryAt ? Math.max(0, Math.round((Date.now() - Date.parse(device.batteryAt)) / 1000)) : undefined,
+  });
+}
+
 function describeDevice(device: DeviceRecord, hub: DeviceHub) {
   return {
     id: device.id,
@@ -123,8 +139,6 @@ function describeDevice(device: DeviceRecord, hub: DeviceHub) {
     connected: hub.isConnected(device.id),
     push_wake_available: Boolean(device.push),
     last_seen: device.lastSeenAt,
-    battery_percent: device.battery?.level !== undefined && device.battery.level >= 0 ? Math.round(device.battery.level * 100) : undefined,
-    battery_state: device.battery?.state,
     location_sharing_enabled: device.permissions.sharingEnabled,
     location_authorization: device.permissions.authorization,
     location_accuracy: device.permissions.accuracy,
@@ -669,10 +683,30 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       },
     },
     {
+      name: "get_battery_level",
+      title: "Get battery level",
+      description:
+        "Returns how charged the user's iPhone is (battery_percent), whether it's charging, full or unplugged, and whether Low Power Mode is on. Asks the phone live, usually within a second or two, even when the app is closed. iOS reports the level in 5% steps, so treat it as approximate. If the phone can't be reached, last_known has its last reported level with age_seconds.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          device: deviceProperty,
+          max_age_seconds: {
+            type: "number",
+            minimum: 0,
+            description: `Accept a reading at most this many seconds old instead of asking the phone. Default ${BATTERY_MAX_AGE_S}; 0 always asks.`,
+          },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      run: async (args) => batteryLevel(args ?? {}),
+    },
+    {
       name: "list_devices",
       title: "List devices",
       description:
-        "Lists the devices running Agent Utilities that have registered with this server, including whether they are connected, their location permission, and battery level.",
+        "Lists the devices running Agent Utilities that have registered with this server, including whether they are connected, and their location permission. For the battery use get_battery_level.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: async () => jsonResult({ devices: hub.list().map((d) => strip(describeDevice(d, hub))) }),
@@ -813,6 +847,31 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
           : undefined,
       next_steps: nextSteps,
     });
+  }
+
+  async function batteryLevel(args: Record<string, any>): Promise<ToolResult> {
+    const device = hub.find(args.device, "get_battery_level");
+    if (!device) return noDevice(hub, args.device, "get_battery_level");
+    const maxAge = Math.max(Number(args.max_age_seconds ?? BATTERY_MAX_AGE_S) || 0, 0);
+    const stored = describeBattery(device);
+    if (stored?.age_seconds !== undefined && stored.age_seconds < maxAge) {
+      hub.noteBatteryRead(device);
+      return jsonResult({ status: "ok", device: device.name, source: "recent", ...stored });
+    }
+    console.log(new Date().toISOString(), "[mcp]", "command get_battery_level");
+    const outcome = await hub.runCommand(device, "get_battery_level", {}, { timeoutMs: BATTERY_TIMEOUT_MS, userResponseMs: 0, readOnly: true });
+    if (outcome.status === "ok") {
+      hub.saveBattery(device, outcome.result);
+      const live = describeBattery(device);
+      if (live) return jsonResult({ status: "ok", device: device.name, source: "live", ...live });
+      return jsonResult({ status: "error", code: "unknown", device: device.name, message: `${device.name} doesn't know its battery level right now.` }, true);
+    }
+    const message =
+      outcome.code === "unknown_command"
+        ? `${device.name}'s Agent Utilities app is too old to answer battery checks; ask the user to update it.`
+        : `${device.name} couldn't be reached for a live reading; it may be off, out of battery or offline.`;
+    if (stored) hub.noteBatteryRead(device);
+    return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message, last_known: stored }, !stored);
   }
 
   async function sendNotificationTool(args: Record<string, any>): Promise<ToolResult> {

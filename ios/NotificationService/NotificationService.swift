@@ -9,6 +9,7 @@ import UserNotifications
 ///   can ask for, the notification asks the owner to tap it instead. Reminders carry the orange list avatar.
 /// - `location_request`: shown as sent, with the green location avatar; locations come from the app.
 /// - `location_read`: an agent read a location the server already had (Settings → Location access); same avatar.
+/// - `battery_read`: the same for the battery level (Settings → Battery checks), with the grey battery avatar.
 final class NotificationService: UNNotificationServiceExtension {
     /// Thread of the server's own place notifications (an arrival or departure the assistant couldn't be told about).
     private static let placesThread = "place-triggers"
@@ -77,6 +78,9 @@ final class NotificationService: UNNotificationServiceExtension {
         case "location_request", "location_read":
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .location)
 
+        case "battery_read":
+            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .battery)
+
         case "command":
             let content = (original.mutableCopy() as? UNMutableNotificationContent) ?? UNMutableNotificationContent()
             if let outcome = await runCommand(info) {
@@ -87,6 +91,12 @@ final class NotificationService: UNNotificationServiceExtension {
                     content.threadIdentifier = "agent-requests"
                     content.interruptionLevel = .timeSensitive
                     content.sound = .default
+                } else if outcome.ranHere, AppSettings.notifyOnBatteryAccess,
+                          let command = info["command"] as? String, CommandExecutor.batteryReads.contains(command) {
+                    // The owner wants to know about this read: keep it (the newest one only) instead of removing it.
+                    await CommandExecutor.clearNotifications(thread: CommandExecutor.batteryThread)
+                    content.threadIdentifier = CommandExecutor.batteryThread
+                    content.interruptionLevel = .active
                 }
             }
             // Reads are removed again right away, so they don't need an avatar.
@@ -99,17 +109,21 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
-    /// Returns the notification text to show (and whether the owner must act), or nil to keep the server's.
-    private static func runCommand(_ info: [AnyHashable: Any]) async -> (summary: RequestClaims.Summary, needsUser: Bool)? {
+    /// Returns the notification text to show, whether the owner must act and whether the command ran here (otherwise
+    /// the app ran it, and posts its own receipt), or nil to keep the server's text.
+    private static func runCommand(_ info: [AnyHashable: Any]) async -> (summary: RequestClaims.Summary, needsUser: Bool, ranHere: Bool)? {
         guard let id = info["requestId"] as? String, let command = info["command"] as? String else { return nil }
         guard let params = info["params"] as? [String: Any] else {
             // Parameters too large for a push: the app fetches them when the owner taps.
             return nil
         }
-        guard RequestClaims.claim(id) else {
+        if RequestClaims.claim(id) == false {
             // The app is already on it (or finished); show what it did.
             DiagnosticsLog.log("command \(id.prefix(8)) \(command) claimed by the app")
-            return await RequestClaims.deliverSaved(id, waiting: 8).map { ($0.summary, false) }
+            let isRead = CommandExecutor.readOnly.contains(command)
+            if let saved = await RequestClaims.deliverSaved(id, waiting: isRead ? 1.5 : 8) { return (saved.summary, false, false) }
+            // iOS may have suspended the app halfway. A change must never run twice, but a read can.
+            guard isRead else { return nil }
         }
         DiagnosticsLog.log("command \(id.prefix(8)) \(command) running in extension")
         await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "running"])
@@ -121,7 +135,7 @@ final class NotificationService: UNNotificationServiceExtension {
             let delivered = await DeviceAPI.post(message, attempts: 3)
             if delivered { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
-            return (summary, false)
+            return (summary, false, true)
         } catch {
             let failure = CommandError.wrap(error)
             if failure.code == "permission_needed" {
@@ -129,14 +143,14 @@ final class NotificationService: UNNotificationServiceExtension {
                 RequestClaims.release(id)
                 await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": failure.message])
                 DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
-                return (CommandExecutor.prompt(command, params: params, error: failure), true)
+                return (CommandExecutor.prompt(command, params: params, error: failure), true, true)
             }
             let summary = RequestClaims.Summary(title: "Agent request failed", body: failure.message)
             let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
             RequestClaims.finish(id, summary: summary, message: message)
             if await DeviceAPI.post(message, attempts: 3) { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code)")
-            return (summary, false)
+            return (summary, false, true)
         }
     }
 }

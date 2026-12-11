@@ -12,6 +12,8 @@ enum SettingsKey {
     static let notifyOnRequest = "notifyOnRequest"
     /// A receipt each time an agent reads the location: live, last known, history or places. Off by default.
     static let notifyOnLocationAccess = "notifyOnLocationAccess"
+    /// A receipt each time an agent checks the battery. Off by default.
+    static let notifyOnBatteryAccess = "notifyOnBatteryAccess"
     /// Ask the owner to tap when the app can't answer a location request by itself. On by default.
     static let notifyOnLocationRequest = "notifyOnLocationRequest"
     static let serverURL = "serverURL"
@@ -58,6 +60,7 @@ enum AppSettings {
     static var historyEnabled: Bool { sharingEnabled && backgroundEnabled && historySwitch }
     static var notifyOnRequest: Bool { defaults.bool(forKey: SettingsKey.notifyOnRequest) }
     static var notifyOnLocationAccess: Bool { defaults.bool(forKey: SettingsKey.notifyOnLocationAccess) }
+    static var notifyOnBatteryAccess: Bool { defaults.bool(forKey: SettingsKey.notifyOnBatteryAccess) }
     static var notifyOnLocationRequest: Bool { defaults.object(forKey: SettingsKey.notifyOnLocationRequest) as? Bool ?? true }
     /// Agent features default to on: iOS's own permission prompt is the real gate.
     static var remindersEnabled: Bool { defaults.object(forKey: SettingsKey.remindersEnabled) as? Bool ?? true }
@@ -135,6 +138,7 @@ enum DeviceInfo {
         return "\(version) (\(build))"
     }
 
+    /// Level from 0 to 1 (iOS rounds it to 5%; -1 when unknown, as in the simulator), charging state and Low Power Mode.
     @MainActor
     static var battery: [String: Any] {
         let device = UIDevice.current
@@ -146,7 +150,7 @@ enum DeviceInfo {
         case .unplugged: state = "unplugged"
         default: state = "unknown"
         }
-        return ["level": Double(device.batteryLevel), "state": state]
+        return ["level": Double(device.batteryLevel), "state": state, "low_power_mode": ProcessInfo.processInfo.isLowPowerModeEnabled]
     }
 
     /// Debug builds are signed for the APNs sandbox; distribution builds for production.

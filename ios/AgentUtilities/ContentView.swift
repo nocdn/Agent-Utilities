@@ -64,6 +64,7 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.historyEnabled, store: AppSettings.defaults) private var historySwitch = true
     @AppStorage(SettingsKey.notifyOnRequest, store: AppSettings.defaults) private var notifyOnRequest = false
     @AppStorage(SettingsKey.notifyOnLocationAccess, store: AppSettings.defaults) private var notifyOnLocationAccess = false
+    @AppStorage(SettingsKey.notifyOnBatteryAccess, store: AppSettings.defaults) private var notifyOnBatteryAccess = false
     @AppStorage(SettingsKey.notifyOnLocationRequest, store: AppSettings.defaults) private var notifyOnLocationRequest = true
     @AppStorage(SettingsKey.mediaProxyEnabled, store: AppSettings.defaults) private var mediaProxyEnabled = false
     @ObservedObject private var mediaProxy = MediaProxy.shared
@@ -149,6 +150,15 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(sharingEnabled == false)
+
+                    Toggle(isOn: $notifyOnBatteryAccess) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Battery checks")
+                            Text("Tell me each time an agent checks this iPhone's battery level.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
 
                     Toggle(isOn: $notifyOnRequest) {
                         VStack(alignment: .leading, spacing: 3) {
@@ -366,6 +376,10 @@ struct SettingsView: View {
                 if enabled { Task { await Notifier.requestAuthorization() } }
             }
             .onChange(of: notifyOnLocationAccess) { _, enabled in
+                if enabled { Task { await Notifier.requestAuthorization() } }
+                AgentConnection.shared.settingsChanged()
+            }
+            .onChange(of: notifyOnBatteryAccess) { _, enabled in
                 if enabled { Task { await Notifier.requestAuthorization() } }
                 AgentConnection.shared.settingsChanged()
             }
