@@ -2,7 +2,7 @@ import UserNotifications
 
 /// Runs for every visible push from the server (`mutable-content`):
 /// - `agent_message`: a notification an agent sent; shown as a communication notification with the bell avatar
-///   (a green pin for the ones about places).
+///   (a green pin for the ones about places, the grey battery for battery triggers).
 /// - `command`: an agent request the app couldn't answer silently (e.g. it was force-quit or iOS held back the
 ///   background push). The extension runs the command itself, reports the result to the server and turns the
 ///   notification into a short receipt ("Reminder added · “Buy milk”"). If it needs a permission only the app
@@ -11,8 +11,8 @@ import UserNotifications
 /// - `location_read`: an agent read a location the server already had (Settings → Location access); same avatar.
 /// - `battery_read`: the same for the battery level (Settings → Battery checks), with the grey battery avatar.
 final class NotificationService: UNNotificationServiceExtension {
-    /// Thread of the server's own place notifications (an arrival or departure the assistant couldn't be told about).
-    private static let placesThread = "place-triggers"
+    /// Threads of the server's own trigger notifications (an arrival, or a low battery, the assistant couldn't be told about).
+    private static let triggerAvatars: [String: CommunicationStyle.Avatar] = ["place-triggers": .location, "battery-triggers": .battery]
 
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
@@ -56,7 +56,7 @@ final class NotificationService: UNNotificationServiceExtension {
         switch info["kind"] as? String {
         case "agent_message":
             DiagnosticsLog.log("agent message “\(original.title)”")
-            let avatar: CommunicationStyle.Avatar = original.threadIdentifier == placesThread ? .location : .bell
+            let avatar = triggerAvatars[original.threadIdentifier] ?? .bell
             // iOS shows the sender in place of the title, so the title has to be the sender or it's lost.
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: avatar)
 
@@ -91,8 +91,8 @@ final class NotificationService: UNNotificationServiceExtension {
                     content.threadIdentifier = "agent-requests"
                     content.interruptionLevel = .timeSensitive
                     content.sound = .default
-                } else if outcome.ranHere, AppSettings.notifyOnBatteryAccess,
-                          let command = info["command"] as? String, CommandExecutor.batteryReads.contains(command) {
+                } else if outcome.ranHere, let command = info["command"] as? String,
+                          CommandExecutor.leavesBatteryReceipt(command, params: info["params"] as? [String: Any] ?? [:]) {
                     // The owner wants to know about this read: keep it (the newest one only) instead of removing it.
                     await CommandExecutor.clearNotifications(thread: CommandExecutor.batteryThread)
                     content.threadIdentifier = CommandExecutor.batteryThread

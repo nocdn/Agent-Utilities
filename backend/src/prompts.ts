@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { formatInZone, isValidTimeZone } from "./geo";
-import type { EventsConfig } from "./places";
+import type { EventsConfig } from "./outbox";
 
 /**
  * Interactive notification prompts and responses.

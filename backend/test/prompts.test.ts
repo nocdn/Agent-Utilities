@@ -7,7 +7,7 @@ import type { Apns, ApnsEnvironment, PushOptions, PushResult } from "../src/apns
 import type { Config } from "../src/config";
 import { DeviceHub } from "../src/devices";
 import { createMcpHandler } from "../src/mcp";
-import type { EventsConfig } from "../src/places";
+import type { EventsConfig } from "../src/outbox";
 import { MAX_PROMPT_OPTIONS, NotificationPrompts, parsePromptOptions } from "../src/prompts";
 
 const SECRET = "whsec_prompt_test";

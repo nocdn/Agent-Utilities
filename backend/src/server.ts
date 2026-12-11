@@ -4,6 +4,7 @@ import { PhoneProxy } from "./media/phoneProxy";
 import { MediaJobs } from "./media/jobs";
 import { timingSafeEqual } from "node:crypto";
 import { Apns } from "./apns";
+import { batteryPercent, BatteryTriggers } from "./batteryTriggers";
 import { loadConfig } from "./config";
 import { DeviceHub, type DeviceSocketData } from "./devices";
 import { FileShelf } from "./files";
@@ -16,15 +17,17 @@ const config = loadConfig();
 const apns = config.apns ? new Apns(config.apns) : null;
 const history = LocationHistory.open(config.dataDir, config.historyRetentionDays);
 const triggers = PlaceTriggers.open(config.dataDir, config.events);
+const batteryTriggers = new BatteryTriggers(triggers.db, triggers.outbox);
 const prompts = NotificationPrompts.open(config.dataDir, config.events);
 const prune = () => {
   history.prune();
   triggers.prune();
+  batteryTriggers.prune();
   prompts.prune();
 };
 prune();
 setInterval(prune, 6 * 3600_000);
-const hub = new DeviceHub(config.dataDir, apns, history, triggers, prompts);
+const hub = new DeviceHub(config.dataDir, apns, history, triggers, prompts, batteryTriggers);
 prompts.attach({
   device: (id) => {
     const device = hub.device(id);
@@ -37,15 +40,23 @@ triggers.attach({
     const device = hub.device(id);
     return device && { name: device.name, timeZone: device.timeZone, places: device.places ?? [] };
   },
-  notify: async (id, title, body) => {
+  notify: async (id, title, body, thread) => {
     const device = hub.device(id);
     if (!device) return false;
-    const result = await hub.sendNotification(device, { title, body, interruptionLevel: "time_sensitive", thread: "place-triggers", sender: "Agent Utilities" });
+    const result = await hub.sendNotification(device, { title, body, interruptionLevel: "time_sensitive", thread, sender: "Agent Utilities" });
     return result.ok;
   },
   watchChanged: (id, added) => void hub.sendWatch(id, added),
 });
 triggers.start();
+batteryTriggers.attach({
+  device: (id) => hub.device(id),
+  check: async (id) => {
+    const outcome = await hub.readBattery(id, { background: true });
+    return outcome.status === "ok" && batteryPercent(hub.device(id)?.battery) !== undefined;
+  },
+});
+batteryTriggers.start();
 const media = process.env.MEDIA_DIR ? new MediaJobs(process.env.MEDIA_DIR) : undefined;
 const phoneSocket = media && join(media.dir, "phone-proxy.sock");
 if (phoneSocket) rmSync(phoneSocket, { force: true });
@@ -257,7 +268,7 @@ console.log(`  MCP endpoint:   http://<host>:${server.port}/mcp`);
 console.log(`  Auth token:     ${config.authToken} (${tokenNote})`);
 console.log(`  History:        ${config.dataDir}/history.sqlite (${config.historyRetentionDays > 0 ? `${config.historyRetentionDays} days` : "kept forever"})`);
 console.log(
-  `  Place triggers: ${
+  `  Triggers:       ${
     triggers.configured
       ? `events go to ${new URL(config.events.webhookUrl!).origin} as ${config.events.eventName}`
       : "off (set EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET)"

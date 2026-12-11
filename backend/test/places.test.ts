@@ -7,7 +7,8 @@ import type { Config } from "../src/config";
 import { DeviceHub } from "../src/devices";
 import { LocationHistory } from "../src/history";
 import { createMcpHandler } from "../src/mcp";
-import { DELIVERY_GIVE_UP_MS, findPlace, LEAVE_CONFIRM_MS, PlaceTriggers, sanitizePlaces, STALE_EVENT_MS, type EventsConfig, type SavedPlace } from "../src/places";
+import { DELIVERY_GIVE_UP_MS, type EventsConfig } from "../src/outbox";
+import { findPlace, LEAVE_CONFIRM_MS, PlaceTriggers, sanitizePlaces, STALE_EVENT_MS, type SavedPlace } from "../src/places";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;

@@ -24,7 +24,7 @@ The app deliberately does **not** keep any always-on location service. A continu
 
 If the app can't get a fix in the background itself (for example with only *While Using* access), it posts its own notification asking you to open it, and tells the server it is `awaiting_user`. Whenever you're asked to tap a notification, the agent's call keeps waiting for at least another 30 s (`USER_RESPONSE_SECONDS`), even past its normal timeout. If location permission hasn't been granted yet, tapping opens the app, shows the iOS prompt and answers as soon as you allow it. If the agent's call has already timed out by the time you tap, the fresh location is stored and `get_last_known_location` returns it.
 
-**Settings → Notifications** on the phone decides what you hear about: *Location access* (a receipt each time an agent reads your location, last known location, places or history; off by default), *Location requests* (the tap-to-share alerts above; on by default, and with it off those requests fail instead), *Battery checks* (a receipt each time an agent reads the battery; off by default) and *Reminder changes*.
+**Settings → Notifications** on the phone decides what you hear about: *Location access* (a receipt each time an agent reads your location, last known location, places or history; off by default), *Location requests* (the tap-to-share alerts above; on by default, and with it off those requests fail instead), *Battery checks* (a receipt each time an agent reads the battery; off by default; the server's own checks for a [battery trigger](#battery-triggers) don't count) and *Reminder changes*.
 
 Requests are refused when *Share location with agents* is off or iOS location access is denied. The agent gets a clear error code (`sharing_disabled`, `denied`) instead of a hang.
 
@@ -53,7 +53,9 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 | `search_contacts` | Searches by name, phone number or email (with a looser fallback match) and returns phones, emails, addresses, company, job title, birthday, dates and relations. |
 | `get_motion_activity` | Current activity and a timeline of stationary/walking/running/cycling/driving segments for the last `hours` (up to 168), with minutes per activity. |
 | `get_steps` | Steps, distance, floors and pace between `start` and `end` (default: today). |
-| `get_battery_level` | How charged the iPhone is (`battery_percent`, in iOS's 5% steps), `state` (`charging`, `full`, `unplugged`), `plugged_in` and Low Power Mode. Asks the phone live, even when the app is closed; a reading under `max_age_seconds` (default 30) old is reused. If the phone can't be reached within 15 s, `last_known` has its last reported level and age. |
+| `get_battery_level` | How charged the iPhone is (`battery_percent`, in iOS's 5% steps), `state` (`charging`, `full`, `unplugged`), `plugged_in` and Low Power Mode. Asks the phone live, even when the app is closed; a reading under `max_age_seconds` (default 30) old is reused. If the phone can't be reached within 15 s, `last_known` has its last reported level and age. `triggers` lists the active battery triggers. |
+| `create_battery_trigger` | Wakes an agent when the battery drops to `percent` (5–95), e.g. "when my battery gets to 15%, text my brother". Takes an optional `note` (sent back in the event), `repeat` (default: once) and `expires_in_days`. Returns the trigger id, the event to subscribe to and the level now, or `already_reached` if the battery is already that low (see [Battery triggers](#battery-triggers)). |
+| `cancel_battery_trigger` / `test_battery_trigger` | Stops a battery trigger, or sends a test event for it right away. |
 | `get_device_status` | Battery, Low Power Mode, thermal state, network, storage, local time and time zone, and every feature's permission. |
 
 ### How phone commands run
@@ -97,9 +99,22 @@ Agents can be woken when the owner arrives at or leaves a saved place ("when I g
    - **Somewhere that isn't saved**: the agent runs `find_location` (Apple Maps search on the phone, in the app or its notification extension), the owner picks a match if there's any doubt, and the trigger takes its `location_id`. The server keeps the location and sends the phone the ones armed triggers wait on: in every `welcome` (the answer to a hello, over the socket or HTTP), in a `watch` message when they change, and with a silent push (`kind: watch`) when one is added while the app isn't connected. The phone also says hello when it leaves the moving geofence, so it collects a new location as soon as the owner moves even if iOS held the push back. It watches up to 5 such locations; hello reports them as `watching`, and `create_place_trigger` waits up to 10 seconds for that confirmation. Once no armed trigger needs a location, the phone stops watching it.
 3. **When it happens**, the server sends a signed event (`POST EVENTS_WEBHOOK_URL`, HMAC-SHA256 of the body in `x-agent-utilities-signature: sha256=<hex>`). In the Executor app the webhook raises it as the MCP event `agent-utilities.trigger.fired`, filtered by `trigger` (the id), `place` and `kind`, and Executor delivers it to subscribed agents (ChatGPT dots and Work chats subscribe to it). The event carries the place, the local time, the agent's note and `test`.
 
-Leaving only counts after 2 minutes outside, and an arrival within those 2 minutes is treated as GPS drift and ignored. Events that reach the server more than 12 hours late (the phone was offline) don't fire anything. Deliveries are retried for 6 hours with the same event id (Executor delivers an id once). If they still fail, or the webhook rejects them (a wrong secret, say), the owner gets a notification with the trigger's note instead, so the reminder isn't lost. The server logs all of this under `[places]`, with ids only, never place names or notes.
+Leaving only counts after 2 minutes outside, and an arrival within those 2 minutes is treated as GPS drift and ignored. Events that reach the server more than 12 hours late (the phone was offline) don't fire anything. Deliveries (`backend/src/outbox.ts`, logged under `[events]`) are retried for 6 hours with the same event id (Executor delivers an id once). If they still fail, or the webhook rejects them (a wrong secret, say), the owner gets a notification with the trigger's note instead, so the reminder isn't lost. The server logs all of this under `[places]`, with ids only, never place names or notes.
 
 For a reminder that needs no agent, `create_reminder` with `location_alarm.place` is simpler: Apple Reminders shows it by itself, offline too.
+
+## Battery triggers
+
+Agents can also be woken when the iPhone's battery drops to a level ("when my battery gets to 15%, text my brother"): `create_battery_trigger`, then the same `trigger.fired` event, with `kind: battery`, the level (`battery_percent`), whether it's charging and the agent's note. Agent Utilities only delivers the event: it can't send texts, so the agent needs its own way to do what it promised.
+
+iOS never wakes an app at a battery level, so the server asks the phone, only while a battery trigger is active and only as often as the battery could get there (at 1% a minute):
+
+- **Far from the level** it waits a minute per percent to go: at 80% with a trigger at 15%, the next check is in 65 minutes. Just above the level it's every 10 minutes, or up to every 20 if the battery hasn't moved for a while, and never sooner than 30 while it's charging. That's about 30 checks on a day that goes from full to 15%, and none at all without a trigger.
+- **Each check** is one quiet push that the notification extension answers in about a second. It doesn't start the app, use location or show anything, and it's dropped rather than stored if the phone is offline (the server then tries again after 10, 20, 40 and 60 minutes). Readings that arrive anyway, like the app's `hello` or an agent's own check, count too and put the next check off.
+- **How exact it is**: iOS gives apps the level in 5% steps, so a 15% trigger can fire a few percent either side of what the phone itself shows, normally within 10 minutes. A phone that sits idle and is then used hard can be a few percent lower by the time it's noticed.
+- **Every time**: with `repeat`, it fires again only after the battery has been at least 10% above the level, so a short top-up doesn't set it off twice.
+
+The triggers live in `triggers.sqlite` too, and the checks are logged under `[battery]`.
 
 ## Running the backend
 
@@ -136,7 +151,7 @@ bun run dev    # watches for changes; listens on :8787
 | `REQUEST_TIMEOUT_SECONDS` | `30` | Default wait for `get_current_location`. |
 | `USER_RESPONSE_SECONDS` | `30` | Minimum time to keep waiting once the owner is asked to tap a notification (10–110). |
 | `LOCATION_HISTORY_DAYS` | `365` | How long location history is kept; `0` keeps it forever. Older points and visits are pruned every 6 hours. |
-| `EVENTS_WEBHOOK_URL` / `EVENTS_WEBHOOK_SECRET` | none | Where fired place triggers are sent (the Executor app's webhook Callback URL) and its Signing secret. Without them, `create_place_trigger` is unavailable. |
+| `EVENTS_WEBHOOK_URL` / `EVENTS_WEBHOOK_SECRET` | none | Where fired triggers are sent (the Executor app's webhook Callback URL) and its Signing secret. Without them, `create_place_trigger` and `create_battery_trigger` are unavailable. |
 | `EVENTS_NAME` | `agent-utilities.trigger.fired` | The event name agents are told to subscribe to (Executor shows it as `<app slug>.trigger.fired`). |
 
 Put the server behind HTTPS (for example a reverse proxy or Tailscale) when hosting it publicly. The app accepts plain `http://` too, so a LAN address works for development.
@@ -165,7 +180,7 @@ curl -s https://your-host/mcp -H "Authorization: Bearer $AUTH_TOKEN" -H 'Content
 
 - a description beside the tools, telling agents to prefer their own built-in browser and switch to the `browser_*` tools when a website blocks it, since those drive a real Chrome on a home connection
 - the `browser-fallback` skill ([`SKILL.md`](executor/skills/browser-fallback/SKILL.md)), which explains how
-- the `trigger.fired` event and the `triggerEvents` webhook that raises it (see [Place triggers](#place-triggers)). It needs the *Agent Utilities server* account linked for everyone (paste the server's token) and the webhook set up once on the app's **Webhooks** tab: **Complete setup**, then copy the **Callback URL** and **Signing secret** into the server's `EVENTS_WEBHOOK_URL` and `EVENTS_WEBHOOK_SECRET`
+- the `trigger.fired` event and the `triggerEvents` webhook that raises it (see [Place triggers](#place-triggers) and [Battery triggers](#battery-triggers)). It needs the *Agent Utilities server* account linked for everyone (paste the server's token) and the webhook set up once on the app's **Webhooks** tab: **Complete setup**, then copy the **Callback URL** and **Signing secret** into the server's `EVENTS_WEBHOOK_URL` and `EVENTS_WEBHOOK_SECRET`
 
 The copy here has `YOUR_AUTH_TOKEN` and `your-host` in place of the token and the server's host. To change the live app, install Executor's CLI (`npm i -g executor@beta`), sign in with `executor apps login`, and find the app's id with `executor apps list`. Then:
 

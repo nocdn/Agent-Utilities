@@ -3,6 +3,7 @@ import {
   defineApp,
   defineProvider,
   event,
+  number,
   object,
   router,
   secrets,
@@ -31,7 +32,9 @@ const DESCRIPTION =
   "user arrives at or leaves a place (\"when I get home, remind me to…\"), call create_place_trigger, then " +
   "subscribe to this app's trigger.fired event with the filter trigger = the id it returns. For somewhere that isn't a " +
   "saved place (\"when I get to Chelmsford station\"), look it up with find_location first, and if more than one result " +
-  "could be what the user means, ask them to choose before creating the trigger. Browser fallback: for web " +
+  "could be what the user means, ask them to choose before creating the trigger. Battery triggers: to act when the " +
+  "iPhone's battery gets low (\"when my battery gets to 15%, text my brother\"), call create_battery_trigger and " +
+  "subscribe to trigger.fired in the same way. Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +
   "clear, \"access denied\", 403/429, a rate limit, a region block or a login wall), switch to the " +
   "browser_* tools: they drive a real Chrome on the user's MacBook in their home, on a home internet " +
@@ -50,19 +53,23 @@ const server = defineProvider({
   },
 })
 
-/** Raised when a place trigger (create_place_trigger) fires. */
+/** Raised when a place trigger (create_place_trigger) or a battery trigger (create_battery_trigger) fires. */
 const triggerFired = event({
   description:
-    "A place trigger fired: the user arrived at or left one of their saved places (Home, Work…) or a location found with " +
-    "find_location. Create the trigger " +
-    "with create_place_trigger first, then subscribe with the filter trigger = its id so only that trigger wakes you. " +
-    "data: trigger_id, place, kind (arrive or leave), occurred_at (the user's local time), note (what you said you'd " +
-    "do), repeat, test (true for test_place_trigger), summary.",
+    "A trigger fired: the user arrived at or left one of their saved places (Home, Work…) or a location found with " +
+    "find_location, or their iPhone's battery dropped to a level. Create the trigger with create_place_trigger or " +
+    "create_battery_trigger first, then subscribe with the filter trigger = its id so only that trigger wakes you. " +
+    "data: trigger_id, kind (arrive, leave or battery), occurred_at (the user's local time), note (what you said you'd " +
+    "do), repeat, test (true for test_place_trigger and test_battery_trigger), summary; place for arrive and leave; " +
+    "battery_percent, trigger_percent and plugged_in for battery.",
   filters: { trigger: string(), place: string(), kind: string() },
   payload: object({
     trigger_id: string(),
-    place: string(),
     kind: string(),
+    place: string().optional(),
+    battery_percent: number().optional(),
+    trigger_percent: number().optional(),
+    plugged_in: boolean().optional(),
     occurred_at: string(),
     time_zone: string(),
     note: string().optional(),
@@ -150,7 +157,7 @@ const triggerEvents = {
         ctx.events.emit("trigger.fired", body.data, {
           id: String(body.id),
           occurredAt: Number(body.occurred_at_ms) || Date.now(),
-          filters: { trigger: String(body.trigger), place: String(body.place), kind: String(body.kind) },
+          filters: { trigger: String(body.trigger), place: String(body.place ?? ""), kind: String(body.kind) },
         })
       }
     } catch (error) {

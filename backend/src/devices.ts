@@ -5,6 +5,7 @@ import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 import { distanceMeters } from "./geo";
 import { isRough, type LocationHistory } from "./history";
+import type { BatteryTriggers } from "./batteryTriggers";
 import { sanitizePlaces, type PlaceTriggers, type SavedPlace } from "./places";
 import type { NotificationPrompts, PromptOption } from "./prompts";
 
@@ -80,6 +81,9 @@ export interface DeviceHistoryStatus {
   lastError?: string;
 }
 
+/** How long a battery check waits: the notification extension answers in a few seconds, or the phone is off or offline. */
+const BATTERY_TIMEOUT_MS = 15_000;
+
 /** What iPhone builds from before capability reporting can do. */
 const LEGACY_IPHONE_CAPABILITIES = new Set([
   "get_current_location", "get_last_known_location", "send_notification", "list_reminder_lists", "list_reminders",
@@ -89,7 +93,10 @@ const LEGACY_IPHONE_CAPABILITIES = new Set([
 ]);
 
 /** Tools served from the server's own records about a phone: any iPhone build can be asked. */
-export const PLACE_TOOLS = ["list_places", "find_location", "create_place_trigger", "cancel_place_trigger", "test_place_trigger"];
+const SERVER_TOOLS = [
+  "list_places", "find_location", "create_place_trigger", "cancel_place_trigger", "test_place_trigger",
+  "create_battery_trigger", "cancel_battery_trigger", "test_battery_trigger",
+];
 
 export interface LocationFix {
   latitude: number;
@@ -157,6 +164,11 @@ interface PendingRequest {
   params?: Record<string, unknown>;
   /** Read-only command: its fallback push is passive (no banner or sound) and removed once answered. */
   quiet?: boolean;
+  /**
+   * The server's own battery check for a trigger, not an agent's: the phone leaves no receipt, and the push is for the
+   * notification extension only (it doesn't start the app) and is dropped if the phone is offline.
+   */
+  background?: boolean;
   createdAt: number;
   state: RequestState;
   stateMessage?: string;
@@ -207,6 +219,7 @@ export class DeviceHub {
     readonly history: LocationHistory | null = null,
     readonly triggers: PlaceTriggers | null = null,
     readonly prompts: NotificationPrompts | null = null,
+    readonly batteryTriggers: BatteryTriggers | null = null,
   ) {
     this.statePath = join(dataDir, "state.json");
     this.load();
@@ -266,7 +279,7 @@ export class DeviceHub {
 
   /** Finds a device by id or (partial, case-insensitive) name. Defaults to the most recently seen device. */
   supports(device: DeviceRecord, capability: string): boolean {
-    if (PLACE_TOOLS.includes(capability)) return device.platform !== "macOS";
+    if (SERVER_TOOLS.includes(capability)) return device.platform !== "macOS";
     if (device.capabilities) return device.capabilities.includes(capability);
     return device.platform !== "macOS" && LEGACY_IPHONE_CAPABILITIES.has(capability);
   }
@@ -405,6 +418,7 @@ export class DeviceHub {
     if (!existing) log(`registered device "${device.name}" (${id})`);
     this.devices.set(id, device);
     this.scheduleSave();
+    if (message.battery) this.batteryTriggers?.noteReading(id, message.battery);
     return device;
   }
 
@@ -663,7 +677,7 @@ export class DeviceHub {
             aps: {
               alert,
               sound: request.quiet ? undefined : "default",
-              "content-available": 1,
+              "content-available": request.background ? undefined : 1,
               "mutable-content": 1,
               "interruption-level": request.quiet ? "passive" : undefined,
               "thread-id": request.kind === "location" ? "location-requests" : request.quiet ? "agent-reads" : "agent-requests",
@@ -673,7 +687,7 @@ export class DeviceHub {
     const result = await this.apns.send(device.push.token, device.push.environment, payload, {
       pushType: kind,
       priority: kind === "background" ? 5 : 10,
-      ttlSeconds: kind === "background" ? 60 : PENDING_RETENTION_MS / 1000,
+      ttlSeconds: request.background ? 0 : kind === "background" ? 60 : PENDING_RETENTION_MS / 1000,
       collapseId: kind === "alert" ? `request-${request.id}`.slice(0, 64) : undefined,
     });
     log(`${kind} push to ${device.name} (${request.command ?? request.kind}): ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
@@ -688,7 +702,7 @@ export class DeviceHub {
    */
   private async dispatch(
     device: DeviceRecord,
-    spec: { kind: RequestKind; command?: string; params?: Record<string, unknown>; quiet?: boolean },
+    spec: { kind: RequestKind; command?: string; params?: Record<string, unknown>; quiet?: boolean; background?: boolean },
     options: { timeoutMs: number; userResponseMs: number },
   ): Promise<{ settlement: Settlement | null; offline: boolean; deliveries: string[]; latencyMs: number; request: PendingRequest }> {
     const started = Date.now();
@@ -767,7 +781,7 @@ export class DeviceHub {
     });
     const settlement = await Promise.race([settled, timeout]);
     timers.forEach(clearTimeout);
-    if (device.platform === "macOS") this.pending.delete(requestId);
+    if (device.platform === "macOS" || request.background) this.pending.delete(requestId);
     return { settlement, offline: false, deliveries, latencyMs: Date.now() - started, request };
   }
 
@@ -830,11 +844,11 @@ export class DeviceHub {
     device: DeviceRecord,
     command: string,
     params: Record<string, unknown>,
-    options: { timeoutMs: number; userResponseMs: number; readOnly?: boolean },
+    options: { timeoutMs: number; userResponseMs: number; readOnly?: boolean; background?: boolean },
   ): Promise<CommandOutcome> {
     const { settlement, offline, deliveries, latencyMs, request } = await this.dispatch(
       device,
-      { kind: "command", command, params, quiet: options.readOnly },
+      { kind: "command", command, params, quiet: options.readOnly, background: options.background },
       options,
     );
     if (offline) {
@@ -886,13 +900,28 @@ export class DeviceHub {
       .catch((error) => log(`${kind} receipt to ${device.name} failed: ${String(error)}`));
   }
 
-  /** Keeps the reading a battery check just brought back, for checks moments later or while the phone is away. */
-  saveBattery(device: DeviceRecord, raw: unknown) {
-    const reading = raw as BatteryReading | null;
-    if (typeof reading?.level !== "number") return;
-    device.battery = { level: reading.level, state: reading.state, low_power_mode: reading.low_power_mode };
-    device.batteryAt = nowIso();
-    this.scheduleSave();
+  /**
+   * Asks the phone for its battery level and keeps the reading, for checks moments later or while the phone is away.
+   * `background`: the server's own check for a battery trigger, which the phone mentions to nobody.
+   */
+  async readBattery(deviceId: string, options: { background?: boolean } = {}): Promise<CommandOutcome> {
+    const { background } = options;
+    const outcome = await this.runCommand(this.devices.get(deviceId)!, "get_battery_level", background ? { background } : {}, {
+      timeoutMs: BATTERY_TIMEOUT_MS,
+      userResponseMs: 0,
+      readOnly: true,
+      background,
+    });
+    const reading = outcome.status === "ok" ? (outcome.result as BatteryReading | null) : null;
+    // A hello during the check replaced the record, so look it up again.
+    const device = this.devices.get(deviceId);
+    if (typeof reading?.level === "number" && device) {
+      device.battery = { level: reading.level, state: reading.state, low_power_mode: reading.low_power_mode };
+      device.batteryAt = nowIso();
+      this.scheduleSave();
+      this.batteryTriggers?.noteReading(deviceId, device.battery);
+    }
+    return outcome;
   }
 
   /** Shows a notification from an agent on the device. Doesn't need the app to be running. */

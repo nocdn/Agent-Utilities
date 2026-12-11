@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import type { EventsConfig } from "./places";
+import type { EventsConfig } from "./outbox";
 
 export interface ApnsConfig {
   keyId: string;

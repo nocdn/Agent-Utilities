@@ -379,7 +379,7 @@ final class AgentConnection: NSObject, ObservableObject {
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             Notifier.clearRequestNotification(id)
             let isRead = CommandExecutor.readOnly.contains(command)
-            if CommandExecutor.batteryReads.contains(command), AppSettings.notifyOnBatteryAccess {
+            if CommandExecutor.leavesBatteryReceipt(command, params: params) {
                 await Notifier.postReceipt(summary, command: command, thread: CommandExecutor.batteryThread)
             }
             if isRead {

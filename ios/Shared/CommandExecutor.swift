@@ -45,6 +45,12 @@ enum CommandExecutor {
     static let batteryReads: Set<String> = ["get_battery_level", "get_device_status"]
     static let batteryThread = "battery-access"
 
+    /// Whether this read should tell the owner. The server's own checks for a battery trigger (`background`) never do:
+    /// no agent saw the level.
+    static func leavesBatteryReceipt(_ command: String, params: [String: Any]) -> Bool {
+        AppSettings.notifyOnBatteryAccess && batteryReads.contains(command) && params["background"] as? Bool != true
+    }
+
     /// Thread of the passive pushes for read-only commands.
     static let readsThread = "agent-reads"
 

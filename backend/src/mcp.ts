@@ -28,6 +28,7 @@ import {
   parsePromptOptions,
   type NotificationPrompt,
 } from "./prompts";
+import { batteryPercent, isPluggedIn, MAX_TRIGGER_PERCENT, MIN_TRIGGER_PERCENT, type BatteryTrigger, type BatteryTriggers } from "./batteryTriggers";
 import { buildTimeline, describeTimeline, downsample, RANGE_PRESETS, resolveRange, topPlaces, type Move } from "./timeline";
 import {
   annotationsFor,
@@ -47,8 +48,8 @@ import {
 const WATCH_CONFIRM_MS = 10_000;
 /** A battery reading this fresh is still right, so repeated checks don't wake the phone. */
 const BATTERY_MAX_AGE_S = 30;
-/** The notification extension answers in a few seconds if the app can't; after this the phone is off or offline. */
-const BATTERY_TIMEOUT_MS = 15_000;
+/** A new battery trigger only needs to know roughly where the battery is. */
+const BATTERY_TRIGGER_MAX_AGE_S = 300;
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version: "1.0.0" };
 
@@ -57,6 +58,7 @@ Use get_current_location when you need to know where the user is right now — i
 Use get_last_known_location for a quick answer when a recent position is good enough. Use list_devices to see which devices are registered and whether location sharing is allowed.
 Use get_location_history for where the user has been: places they stayed (with arrival and departure times) and journeys between them, for a ready-made range (last_hour, today, yesterday, last_7_days…), a number of hours or days back, or start/end. It reads the server's record and never wakes the phone.
 Places and triggers: list_places shows the places the user saved in the app (Home, Work…) and whether they're at one now. To do something when the user arrives at or leaves a place ("when I get home, remind me to…"), call create_place_trigger, then subscribe to the event it names, filtered to the trigger's id: the event wakes you when it happens. For somewhere that isn't a saved place ("when I get to Chelmsford station"), look it up with find_location first and pass the chosen result's location id. Be certain it's the place the user means: if more than one result could fit, or the request is vague, ask the user to choose and wait for their answer; never guess. For a plain reminder, create_reminder with location_alarm.place is simpler: the phone shows it by itself, offline too.
+Battery triggers: to do something when the iPhone's battery gets low ("when my battery gets to 15%, text my brother"), call create_battery_trigger, then subscribe to the event it names, filtered to the trigger's id, the same way. Agent Utilities can read Messages but not send them, so check you have another way to do what the user asked before promising it.
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed. Prefer plain notifications without options by default — only attach options (2 to 10 choices) when you genuinely need a decision or confirmation from the user (e.g. an approval or a choice that blocks what to do next). When options are given, they appear in the notification's long-press menu (and in the app sheet if tapped): send_notification waits up to wait_seconds (0–20s, default 15s) for a quick reply, and if still pending returns a prompt_id so you can subscribe to the notification.responded event (filtered by prompt) to be woken whenever they respond later, or poll with get_notification_response.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer), get_battery_level (how charged the iPhone is and whether it's charging) and get_device_status (network, storage, thermal state, permissions, and the battery too).
@@ -115,13 +117,13 @@ function describeFix(fix: LocationFix) {
 }
 
 function describeBattery(device: DeviceRecord) {
-  const { level, state, low_power_mode } = device.battery ?? {};
-  if (level === undefined || level < 0) return undefined;
+  const percent = batteryPercent(device.battery);
+  if (percent === undefined) return undefined;
   return strip({
-    battery_percent: Math.round(level * 100),
-    state,
-    plugged_in: state === "charging" || state === "full" ? true : state === "unplugged" ? false : undefined,
-    low_power_mode,
+    battery_percent: percent,
+    state: device.battery?.state,
+    plugged_in: isPluggedIn(device.battery),
+    low_power_mode: device.battery?.low_power_mode,
     age_seconds: device.batteryAt ? Math.max(0, Math.round((Date.now() - Date.parse(device.batteryAt)) / 1000)) : undefined,
   });
 }
@@ -673,20 +675,14 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         if (!hub.triggers!.configured) return notConfigured();
         const result = await hub.triggers!.testTrigger(found.device.id, String(args?.id ?? ""));
         if (result.error === "not_found") return jsonResult({ status: "error", code: "not_found", message: `No trigger "${args?.id}". list_places shows the active ones.` }, true);
-        return result.ok
-          ? jsonResult({
-              status: "ok",
-              event_id: result.eventId,
-              message: `Test event sent as ${config.events.eventName}. If you're subscribed with this trigger's id, it should reach you within a minute (its data has test: true).`,
-            })
-          : jsonResult({ status: "error", code: "delivery_failed", event_id: result.eventId, message: `The server couldn't hand the event over: ${result.error}` }, true);
+        return testResult(result);
       },
     },
     {
       name: "get_battery_level",
       title: "Get battery level",
       description:
-        "Returns how charged the user's iPhone is (battery_percent), whether it's charging, full or unplugged, and whether Low Power Mode is on. Asks the phone live, usually within a second or two, even when the app is closed. iOS reports the level in 5% steps, so treat it as approximate. If the phone can't be reached, last_known has its last reported level with age_seconds.",
+        "Returns how charged the user's iPhone is (battery_percent), whether it's charging, full or unplugged, and whether Low Power Mode is on. Asks the phone live, usually within a second or two, even when the app is closed. iOS reports the level in 5% steps, so treat it as approximate. If the phone can't be reached, last_known has its last reported level with age_seconds. triggers lists the battery triggers waiting on it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -701,6 +697,69 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
       run: async (args) => batteryLevel(args ?? {}),
+    },
+    {
+      name: "create_battery_trigger",
+      title: "Create battery trigger",
+      description:
+        "Wakes you when the user's iPhone battery drops to a level (\"when my battery gets to 15%, text my brother\"). The server raises an event when it happens; after creating the trigger, subscribe to the event this returns, filtered to the trigger's id, and act on it when it arrives (the event carries the level, the time and your note). Fires once unless repeat is true. The level comes in 5% steps and is checked every 10 minutes or so when it's close, so it can fire a few percent late. Before you promise the user something, check you can do it yourself when the event arrives: Agent Utilities can't send texts. Only for a falling battery, not for charging up to a level.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          percent: {
+            type: "integer",
+            minimum: MIN_TRIGGER_PERCENT,
+            maximum: MAX_TRIGGER_PERCENT,
+            description: "Fire when the battery is at or below this, e.g. 15. Best as a multiple of 5.",
+          },
+          note: { type: "string", description: "What you want to do when it fires, in your own words, with everything you'll need. It comes back in the event, e.g. 'Text their brother Sam: my phone is about to die'." },
+          repeat: { type: "boolean", description: "Fire every time the battery drops to the level instead of once. Default false." },
+          expires_in_days: { type: "number", exclusiveMinimum: 0, description: "Stop waiting after this many days, e.g. 1 for 'if it gets that low today'. Default: no limit." },
+          device: deviceProperty,
+        },
+        required: ["percent"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      run: async (args) => createBatteryTrigger(args ?? {}),
+    },
+    {
+      name: "cancel_battery_trigger",
+      title: "Cancel battery trigger",
+      description: "Stops a battery trigger so it never fires (get_battery_level lists the active ones).",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "The trigger id, e.g. trg_1a2b3c4d5e6f." }, device: deviceProperty },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      run: async (args) => {
+        const found = batteryDevice(args ?? {}, "cancel_battery_trigger");
+        if ("error" in found) return found.error;
+        const trigger = found.store.cancelTrigger(found.device.id, String(args?.id ?? ""));
+        return trigger ? jsonResult({ status: "ok", trigger: describeBatteryTrigger(trigger, found.device) }) : noBatteryTrigger(args?.id);
+      },
+    },
+    {
+      name: "test_battery_trigger",
+      title: "Test battery trigger",
+      description:
+        "Sends a test event for a battery trigger right now, marked test: true, so you can check your subscription receives it. The trigger stays armed. Returns whether the server handed the event over.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string", description: "The trigger id." }, device: deviceProperty },
+        required: ["id"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      run: async (args) => {
+        const found = batteryDevice(args ?? {}, "test_battery_trigger");
+        if ("error" in found) return found.error;
+        if (!found.store.configured) return notConfigured();
+        const result = await found.store.testTrigger(found.device.id, String(args?.id ?? ""));
+        return result.error === "not_found" ? noBatteryTrigger(args?.id) : testResult(result);
+      },
     },
     {
       name: "list_devices",
@@ -853,25 +912,98 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     const device = hub.find(args.device, "get_battery_level");
     if (!device) return noDevice(hub, args.device, "get_battery_level");
     const maxAge = Math.max(Number(args.max_age_seconds ?? BATTERY_MAX_AGE_S) || 0, 0);
+    const { body, failed } = await readBattery(device, maxAge);
+    const waiting = hub.batteryTriggers?.triggers(device.id) ?? [];
+    return jsonResult(strip({ ...body, triggers: waiting.length ? waiting.map((t) => describeBatteryTrigger(t, device)) : undefined }), failed);
+  }
+
+  /** The battery level for an agent: the phone's last reading if it's at most `maxAge` seconds old, else a live one. */
+  async function readBattery(device: DeviceRecord, maxAge: number): Promise<{ body: Record<string, unknown>; failed: boolean }> {
     const stored = describeBattery(device);
     if (stored?.age_seconds !== undefined && stored.age_seconds < maxAge) {
       hub.noteBatteryRead(device);
-      return jsonResult({ status: "ok", device: device.name, source: "recent", ...stored });
+      return { body: { status: "ok", device: device.name, source: "recent", ...stored }, failed: false };
     }
     console.log(new Date().toISOString(), "[mcp]", "command get_battery_level");
-    const outcome = await hub.runCommand(device, "get_battery_level", {}, { timeoutMs: BATTERY_TIMEOUT_MS, userResponseMs: 0, readOnly: true });
+    const outcome = await hub.readBattery(device.id);
     if (outcome.status === "ok") {
-      hub.saveBattery(device, outcome.result);
-      const live = describeBattery(device);
-      if (live) return jsonResult({ status: "ok", device: device.name, source: "live", ...live });
-      return jsonResult({ status: "error", code: "unknown", device: device.name, message: `${device.name} doesn't know its battery level right now.` }, true);
+      const live = describeBattery(hub.device(device.id) ?? device);
+      if (live) return { body: { status: "ok", device: device.name, source: "live", ...live }, failed: false };
+      return { body: { status: "error", code: "unknown", device: device.name, message: `${device.name} doesn't know its battery level right now.` }, failed: true };
     }
     const message =
       outcome.code === "unknown_command"
         ? `${device.name}'s Agent Utilities app is too old to answer battery checks; ask the user to update it.`
         : `${device.name} couldn't be reached for a live reading; it may be off, out of battery or offline.`;
     if (stored) hub.noteBatteryRead(device);
-    return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message, last_known: stored }, !stored);
+    return { body: { status: outcome.status, code: outcome.code, device: device.name, message, last_known: stored }, failed: !stored };
+  }
+
+  function batteryDevice(args: Record<string, any>, tool: string): { device: DeviceRecord; store: BatteryTriggers } | { error: ToolResult } {
+    const device = hub.find(args.device, tool);
+    if (!device) return { error: noDevice(hub, args.device, tool) };
+    if (!hub.batteryTriggers) return { error: jsonResult({ status: "error", code: "unavailable", message: "This server doesn't keep battery triggers." }, true) };
+    return { device, store: hub.batteryTriggers };
+  }
+
+  function noBatteryTrigger(id: unknown): ToolResult {
+    return jsonResult({ status: "error", code: "not_found", message: `No battery trigger "${id}". get_battery_level lists the active ones.` }, true);
+  }
+
+  function describeBatteryTrigger(trigger: BatteryTrigger, device: DeviceRecord) {
+    const timeZone = isValidTimeZone(device.timeZone) ? device.timeZone : "UTC";
+    return strip({
+      id: trigger.id,
+      percent: trigger.percent,
+      ...triggerState(trigger, timeZone),
+      waiting_for_charge: trigger.status === "active" && !trigger.armed ? true : undefined,
+    });
+  }
+
+  async function createBatteryTrigger(args: Record<string, any>): Promise<ToolResult> {
+    const found = batteryDevice(args, "create_battery_trigger");
+    if ("error" in found) return found.error;
+    const { device, store } = found;
+    if (!store.configured) return notConfigured();
+    const percent = Number(args.percent);
+    if (!Number.isInteger(percent) || percent < MIN_TRIGGER_PERCENT || percent > MAX_TRIGGER_PERCENT) {
+      return jsonResult({ status: "error", code: "invalid", message: `percent must be a whole number from ${MIN_TRIGGER_PERCENT} to ${MAX_TRIGGER_PERCENT}.` }, true);
+    }
+    const repeat = args.repeat === true;
+    const { body: battery } = await readBattery(device, BATTERY_TRIGGER_MAX_AGE_S);
+    if (battery.code === "unknown_command") return jsonResult(battery, true);
+    const current = battery.status === "ok" ? Number(battery.battery_percent) : undefined;
+    if (current !== undefined && current <= percent && !repeat) {
+      return jsonResult(
+        strip({
+          status: "already_reached",
+          device: device.name,
+          battery_percent: current,
+          plugged_in: battery.plugged_in,
+          message:
+            `No trigger was made: the battery is already at ${current}%${battery.plugged_in ? " and charging" : ""}, at or below ${percent}%. ` +
+            `If the user wants this done now, do it now. If they meant the next time it drops to ${percent}% after a charge, or a lower level, ask them.`,
+        }),
+      );
+    }
+    const days = Number(args.expires_in_days);
+    const expires = Number.isFinite(days) && days > 0 ? Date.now() + days * 86_400_000 : undefined;
+    const trigger = store.createTrigger(device.id, { percent, note: typeof args.note === "string" ? args.note : undefined, repeat, expires });
+    const notes: string[] = [];
+    if (current === undefined) notes.push(`${device.name} didn't answer just now. The server keeps trying, so the trigger works once the phone is back; if the battery is already at or below ${percent}% by then, it fires straight away.`);
+    if (!trigger.armed) notes.push(`The battery is already at ${current}%, so this first fires the next time it drops to ${percent}%, after it has been charged.`);
+    return jsonResult({
+      status: "ok",
+      trigger: describeBatteryTrigger(trigger, device),
+      battery_percent: current,
+      plugged_in: battery.plugged_in,
+      next_steps:
+        `Subscribe to the ${config.events.eventName} event with the filter trigger = "${trigger.id}", so only this trigger wakes you. ` +
+        `Then you can call test_battery_trigger with this id to check the event reaches you. ` +
+        `When the battery gets to ${percent}%, the event's data has the level, the time and your note. ` +
+        (repeat ? "It fires every time until cancelled." : "It fires once; afterwards you can end the subscription."),
+      notes: notes.length ? notes : undefined,
+    });
   }
 
   async function sendNotificationTool(args: Record<string, any>): Promise<ToolResult> {
@@ -1005,16 +1137,25 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     return jsonResult(describePrompt(prompt));
   }
 
-  function notConfigured(): ToolResult {
+  function notConfigured(alternative = ""): ToolResult {
     return jsonResult(
       {
         status: "error",
         code: "not_configured",
-        message:
-          "Place triggers aren't set up on this server: it has nowhere to send events (EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET). For a plain reminder, use create_reminder with location_alarm instead.",
+        message: `Triggers aren't set up on this server: it has nowhere to send events (EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET).${alternative}`,
       },
       true,
     );
+  }
+
+  function testResult(result: { ok: boolean; eventId: string; error?: string }): ToolResult {
+    return result.ok
+      ? jsonResult({
+          status: "ok",
+          event_id: result.eventId,
+          message: `Test event sent as ${config.events.eventName}. If you're subscribed with this trigger's id, it should reach you within a minute (its data has test: true).`,
+        })
+      : jsonResult({ status: "error", code: "delivery_failed", event_id: result.eventId, message: `The server couldn't hand the event over: ${result.error}` }, true);
   }
 
   function placeDevice(args: Record<string, any>, tool: string): { device: DeviceRecord; timeZone: string } | { error: ToolResult } {
@@ -1025,7 +1166,6 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
   }
 
   function describeTrigger(trigger: PlaceTrigger, timeZone: string, device: DeviceRecord) {
-    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
     const place = (device.places ?? []).find((p) => p.id === trigger.placeId);
     const location = isLocationId(trigger.placeId) ? hub.triggers!.location(device.id, trigger.placeId) : undefined;
     return strip({
@@ -1035,6 +1175,13 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       location: location ? describeLocation(location, device) : undefined,
       watched_on_phone: location && trigger.status === "active" ? (device.watching ?? []).includes(location.id) : undefined,
       on: trigger.on,
+      ...triggerState(trigger, timeZone),
+    });
+  }
+
+  function triggerState(trigger: PlaceTrigger | BatteryTrigger, timeZone: string) {
+    const time = (ms: number | undefined) => (ms === undefined ? undefined : formatInZone(ms, timeZone));
+    return {
       note: trigger.note,
       repeat: trigger.repeat,
       status: trigger.status,
@@ -1046,7 +1193,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         ? strip({ state: trigger.lastDelivery.state, at: time(trigger.lastDelivery.at), test: trigger.lastDelivery.test || undefined, error: trigger.lastDelivery.error })
         : undefined,
       subscribe: trigger.status === "active" ? { event: config.events.eventName, filters: { trigger: trigger.id } } : undefined,
-    });
+    };
   }
 
   function describeLocation(location: FoundLocation, device: DeviceRecord) {
@@ -1159,7 +1306,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     const found = placeDevice(args, "create_place_trigger");
     if ("error" in found) return found.error;
     const { device, timeZone } = found;
-    if (!hub.triggers!.configured) return notConfigured();
+    if (!hub.triggers!.configured) return notConfigured(" For a plain reminder, use create_reminder with location_alarm instead.");
     const on = args.on === "leave" ? "leave" : args.on === "arrive" ? "arrive" : null;
     if (!on) return jsonResult({ status: "error", code: "invalid", message: "on must be arrive or leave." }, true);
     const placeQuery = typeof args.place === "string" ? args.place.trim() : "";
@@ -1517,9 +1664,10 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         if (!tool) return fail(-32602, `Unknown tool: ${message.params?.name}`);
         try {
           const args = message.params?.arguments ?? {};
-          // Browser, media and notification calls can carry sensitive text or files: log which arguments came, not their values.
+          // Browser, media and notification calls (and the note of a battery trigger, often a message to send) can carry
+          // sensitive text or files: log which arguments came, not their values.
           const shown =
-            tool.name.startsWith("browser_") || tool.name === "download_media" || tool.name === "send_notification"
+            tool.name.startsWith("browser_") || ["download_media", "send_notification", "create_battery_trigger"].includes(tool.name)
               ? Object.keys(args).join(",")
               : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);

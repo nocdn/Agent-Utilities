@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { formatInZone, isValidTimeZone } from "./geo";
+import { EventOutbox, newEventId, type EventDelivery, type EventsConfig } from "./outbox";
 
 /**
  * Saved places and place triggers.
@@ -60,7 +61,7 @@ export interface PlaceTrigger {
   firedCount: number;
   lastFired?: number;
   /** The latest delivery of this trigger: delivered, retrying or failed. */
-  lastDelivery?: { at: number; state: "delivered" | "retrying" | "failed"; test: boolean; error?: string };
+  lastDelivery?: EventDelivery;
 }
 
 export interface PlaceStatus {
@@ -73,19 +74,10 @@ export interface PlaceStatus {
   lastDeparture?: number;
 }
 
-export interface EventsConfig {
-  /** Where fired triggers are POSTed (the Executor app's webhook). Unset: triggers can't be made. */
-  webhookUrl?: string;
-  /** Key for the HMAC-SHA256 `x-agent-utilities-signature: sha256=<hex>` header over the raw body. */
-  webhookSecret?: string;
-  /** The event agents subscribe to, e.g. agent-utilities.trigger.fired. */
-  eventName: string;
-}
-
 export interface TriggerHost {
   device(deviceId: string): { name: string; timeZone?: string; places: SavedPlace[] } | undefined;
   /** Shows the owner a notification; used when a fired trigger can't reach the agent. */
-  notify(deviceId: string, title: string, body: string): Promise<boolean>;
+  notify(deviceId: string, title: string, body: string, thread: string): Promise<boolean>;
   /** The locations a device should watch changed: tell it (and wake it when one was added). */
   watchChanged?(deviceId: string, added: boolean): void;
 }
@@ -94,10 +86,8 @@ export interface TriggerHost {
 export const LEAVE_CONFIRM_MS = 2 * 60_000;
 /** Events that reach the server later than this (the phone was offline) are recorded but don't fire triggers. */
 export const STALE_EVENT_MS = 12 * 3600_000;
-/** A fired trigger is retried this long, then the owner gets a notification instead. */
-export const DELIVERY_GIVE_UP_MS = 6 * 3600_000;
-const RETRY_DELAYS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000];
-const MAX_NOTE = 1000;
+/** Longest note kept with a trigger. */
+export const MAX_NOTE = 1000;
 const MAX_PLACES = 20;
 /**
  * Found locations a phone watches at once. iOS gives an app 20 geofences: up to 14 saved places, the moving
@@ -152,16 +142,16 @@ export function findPlace(places: SavedPlace[], query: string): SavedPlace | und
 }
 
 export class PlaceTriggers {
-  private db: Database;
+  readonly db: Database;
+  /** Signs, sends and retries the events; battery triggers (batteryTriggers.ts) send theirs through it too. */
+  readonly outbox: EventOutbox;
   private host: TriggerHost | null = null;
-  private running: Promise<void> | null = null;
-  private kickAgain = false;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     path: string,
     readonly config: EventsConfig,
-    private readonly send: typeof fetch = fetch,
+    send: typeof fetch = fetch,
   ) {
     this.db = new Database(path, { create: true, strict: true });
     this.db.exec("PRAGMA journal_mode = WAL");
@@ -193,20 +183,6 @@ export class PlaceTriggers {
         last_fired INTEGER
       );
       CREATE INDEX IF NOT EXISTS triggers_by_place ON triggers (device_id, place_id, on_event, status);
-      CREATE TABLE IF NOT EXISTS deliveries (
-        id TEXT PRIMARY KEY,
-        trigger_id TEXT NOT NULL,
-        device_id TEXT NOT NULL,
-        payload TEXT NOT NULL,
-        test INTEGER NOT NULL,
-        created INTEGER NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0,
-        next_attempt INTEGER NOT NULL,
-        delivered INTEGER,
-        failed INTEGER,
-        last_error TEXT
-      );
-      CREATE INDEX IF NOT EXISTS deliveries_due ON deliveries (delivered, failed, next_attempt);
       CREATE TABLE IF NOT EXISTS locations (
         id TEXT PRIMARY KEY,
         device_id TEXT NOT NULL,
@@ -219,6 +195,7 @@ export class PlaceTriggers {
         created INTEGER NOT NULL
       );
     `);
+    this.outbox = new EventOutbox(this.db, config, send);
   }
 
   static open(dataDir: string, config: EventsConfig): PlaceTriggers {
@@ -227,6 +204,7 @@ export class PlaceTriggers {
 
   attach(host: TriggerHost) {
     this.host = host;
+    this.outbox.notify = (deviceId, title, body, thread) => host.notify(deviceId, title, body, thread);
   }
 
   /** Confirms departures and retries deliveries in the background. */
@@ -243,7 +221,7 @@ export class PlaceTriggers {
 
   /** Whether fired triggers have somewhere to go. */
   get configured(): boolean {
-    return Boolean(this.config.webhookUrl && this.config.webhookSecret);
+    return this.outbox.configured;
   }
 
   async tick(now = Date.now()) {
@@ -484,23 +462,12 @@ export class PlaceTriggers {
     const trigger = this.trigger(deviceId, id);
     if (!trigger) return { ok: false, eventId: "", error: "not_found" };
     const eventId = this.enqueue(trigger, now, true, now);
-    const row = this.db.query("SELECT * FROM deliveries WHERE id = ?").get(eventId) as Row;
-    const result = await this.attempt(row, now);
-    return { eventId, ...result };
+    return { eventId, ...(await this.outbox.sendNow(eventId, now)) };
   }
 
   private withDelivery(trigger: PlaceTrigger): PlaceTrigger {
-    const row = this.db
-      .query("SELECT created, delivered, failed, last_error, test FROM deliveries WHERE trigger_id = ? ORDER BY created DESC LIMIT 1")
-      .get(trigger.id) as Row | null;
-    if (row) {
-      trigger.lastDelivery = {
-        at: Number(row.delivered ?? row.failed ?? row.created),
-        state: row.delivered ? "delivered" : row.failed ? "failed" : "retrying",
-        test: row.test === 1,
-        ...(row.last_error && !row.delivered ? { error: String(row.last_error) } : {}),
-      };
-    }
+    const last = this.outbox.last(trigger.id);
+    if (last) trigger.lastDelivery = last;
     return trigger;
   }
 
@@ -510,7 +477,7 @@ export class PlaceTriggers {
     const device = this.host?.device(trigger.deviceId);
     const timeZone = isValidTimeZone(device?.timeZone) ? device!.timeZone! : "UTC";
     const place = device?.places.find((p) => p.id === trigger.placeId)?.name ?? trigger.placeName;
-    const id = `evt_${randomBytes(9).toString("base64url")}`;
+    const id = newEventId();
     const clock = formatInZone(t, timeZone).slice(11, 16);
     const happened = trigger.on === "arrive" ? `arrived at ${place}` : `left ${place}`;
     const data = strip({
@@ -528,118 +495,21 @@ export class PlaceTriggers {
         : `The user ${happened} at ${clock}.${trigger.note ? ` Note: ${trigger.note}` : ""}`,
     });
     const payload = { id, trigger: trigger.id, place, kind: trigger.on, occurred_at_ms: t, data };
-    this.db
-      .query("INSERT INTO deliveries (id, trigger_id, device_id, payload, test, created, next_attempt) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(id, trigger.id, trigger.deviceId, JSON.stringify(payload), test ? 1 : 0, now, now);
+    this.outbox.add(trigger.id, trigger.deviceId, payload, test, now);
     return id;
   }
 
-  /**
-   * Sends whatever is due. Safe to call often: one run at a time; a call during a run makes it go round again,
-   * and resolves when that run is done.
-   */
+  /** Sends whatever is due (see EventOutbox.deliverDue). */
   deliverDue(now?: number): Promise<void> {
-    if (this.running) {
-      this.kickAgain = true;
-      return this.running;
-    }
-    const run = async () => {
-      do {
-        this.kickAgain = false;
-        const due = this.db
-          .query("SELECT * FROM deliveries WHERE delivered IS NULL AND failed IS NULL AND next_attempt <= ? ORDER BY created LIMIT 20")
-          .all(now ?? Date.now()) as Row[];
-        for (const row of due) await this.attempt(row, now ?? Date.now());
-      } while (this.kickAgain);
-    };
-    // Cleared in a later microtask, so a run that finishes synchronously can't leave a stale promise behind.
-    const running: Promise<void> = run()
-      .catch((error) => log(`delivery run failed: ${String(error)}`))
-      .finally(() => {
-        if (this.running === running) this.running = null;
-      });
-    this.running = running;
-    return running;
-  }
-
-  private async attempt(row: Row, now: number): Promise<{ ok: boolean; status?: number; error?: string }> {
-    const attempts = Number(row.attempts) + 1;
-    const test = row.test === 1;
-    if (!this.configured) {
-      this.db.query("UPDATE deliveries SET failed = ?, attempts = ?, last_error = ? WHERE id = ?").run(now, attempts, "no webhook configured", row.id);
-      log(`event ${row.id} (trigger ${row.trigger_id}) not sent: no webhook configured`);
-      if (!test) await this.fallback(row);
-      return { ok: false, error: "No webhook is configured on the server (EVENTS_WEBHOOK_URL and EVENTS_WEBHOOK_SECRET)." };
-    }
-    const body = JSON.stringify({ ...JSON.parse(row.payload), sent_at: new Date(now).toISOString(), attempt: attempts });
-    const signature = `sha256=${createHmac("sha256", this.config.webhookSecret!).update(body).digest("hex")}`;
-    let status = 0;
-    let error: string | undefined;
-    const started = performance.now();
-    try {
-      const response = await this.send(this.config.webhookUrl!, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "user-agent": "agent-utilities",
-          "x-agent-utilities-event": String(row.id),
-          "x-agent-utilities-signature": signature,
-        },
-        body,
-        signal: AbortSignal.timeout(15_000),
-      });
-      status = response.status;
-      if (response.ok) {
-        this.db.query("UPDATE deliveries SET delivered = ?, attempts = ?, last_error = NULL WHERE id = ?").run(Date.now(), attempts, row.id);
-        log(`event ${row.id} (trigger ${row.trigger_id}${test ? ", test" : ""}) delivered: HTTP ${status} in ${Math.round(performance.now() - started)} ms, attempt ${attempts}`);
-        return { ok: true, status };
-      }
-      const text = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 200);
-      error = `HTTP ${status}${text ? `: ${text}` : ""}`;
-    } catch (caught) {
-      error = (caught as Error)?.name === "TimeoutError" ? "timed out after 15 s" : String((caught as Error)?.message ?? caught);
-    }
-
-    // A 4xx other than a rate limit won't get better by retrying (a wrong secret, a removed webhook).
-    const permanent = status >= 400 && status < 500 && ![408, 425, 429].includes(status);
-    if (test || permanent || now - Number(row.created) >= DELIVERY_GIVE_UP_MS) {
-      this.db.query("UPDATE deliveries SET failed = ?, attempts = ?, last_error = ? WHERE id = ?").run(now, attempts, error ?? null, row.id);
-      log(`event ${row.id} (trigger ${row.trigger_id}${test ? ", test" : ""}) failed for good after ${attempts} attempt(s): ${error}`);
-      if (!test) await this.fallback(row);
-      return { ok: false, status: status || undefined, error };
-    }
-    const delay = RETRY_DELAYS_MS[Math.min(attempts - 1, RETRY_DELAYS_MS.length - 1)]!;
-    this.db.query("UPDATE deliveries SET attempts = ?, last_error = ?, next_attempt = ? WHERE id = ?").run(attempts, error ?? null, now + delay, row.id);
-    log(`event ${row.id} (trigger ${row.trigger_id}) attempt ${attempts} failed (${error}); retrying in ${Math.round(delay / 1000)} s`);
-    return { ok: false, status: status || undefined, error };
-  }
-
-  /** The agent couldn't be reached: tell the owner directly, so the reminder isn't lost. */
-  private async fallback(row: Row) {
-    if (!this.host) return;
-    try {
-      const payload = JSON.parse(row.payload);
-      const title = payload.kind === "arrive" ? `Arrived at ${payload.place}` : `Left ${payload.place}`;
-      const note = payload.data?.note ? String(payload.data.note) : "A place trigger fired.";
-      const sent = await this.host.notify(row.device_id, title, `${note}\n(Your assistant couldn't be reached, so this came straight from Agent Utilities.)`);
-      log(`event ${row.id}: owner notified directly ${sent ? "" : "(failed)"}`.trim());
-    } catch (error) {
-      log(`event ${row.id}: couldn't notify the owner: ${String(error)}`);
-    }
+    return this.outbox.deliverDue(now);
   }
 
   // MARK: Upkeep
 
-  deliveryStats(): { pending: number; failedLastDay: number } {
-    const pending = this.db.query("SELECT count(*) AS n FROM deliveries WHERE delivered IS NULL AND failed IS NULL").get() as Row;
-    const failed = this.db.query("SELECT count(*) AS n FROM deliveries WHERE failed >= ? AND test = 0").get(Date.now() - 86_400_000) as Row;
-    return { pending: Number(pending.n), failedLastDay: Number(failed.n) };
-  }
-
   prune(now = Date.now()) {
     const cutoff = now - 90 * 86_400_000;
     this.db.query("DELETE FROM place_events WHERE t < ?").run(cutoff);
-    this.db.query("DELETE FROM deliveries WHERE created < ?").run(now - 30 * 86_400_000);
+    this.outbox.prune(now);
     this.db.query("DELETE FROM triggers WHERE status != 'active' AND coalesce(last_fired, created) < ?").run(cutoff);
     this.db
       .query("DELETE FROM locations WHERE created < ? AND id NOT IN (SELECT place_id FROM triggers)")
