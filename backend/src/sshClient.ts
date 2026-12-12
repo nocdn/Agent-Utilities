@@ -57,6 +57,7 @@ Host mac
   ControlPersist 10m
   LogLevel ERROR
 EOF
-ssh -F "$dir/config" mac 'echo "Connected to $(scutil --get ComputerName 2>/dev/null || hostname) as $(id -un). Run commands with: ssh -F ${sessionFolder(session)}/config mac '"'"'<command>'"'"'"'
+user=$(ssh -F "$dir/config" mac 'id -un')
+printf 'Connected to %s as %s. Run commands with: ssh -F %s mac %s\\n' ${single(name.replace(/[\x00-\x1f\x7f]/g, " "))} "$user" ${single(`${sessionFolder(session)}/config`)} "'<command>'"
 `;
 }
