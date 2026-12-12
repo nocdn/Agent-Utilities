@@ -25,6 +25,7 @@ import urllib.request
 WINDOW = 4 * 1024 * 1024  # unacknowledged bytes allowed on the way, in each direction
 ACK_EVERY = 256 * 1024
 CHUNK = 64 * 1024
+UPLOAD_MAX = 1024 * 1024  # bytes in one POST
 
 
 class Refused(Exception):
@@ -273,9 +274,32 @@ class Requests:
             time.sleep(0.5)
 
     def upload(self):
+        """Posts what ssh writes. Another thread keeps reading while a request is on its way, and the next request takes
+        all of that: so a far-away server costs one round trip per request, not one per small write."""
+        pending, ended, ready = bytearray(), [False], threading.Condition()
+
+        def gather():
+            while True:
+                with ready:
+                    while len(pending) >= UPLOAD_MAX:
+                        ready.wait()
+                data = os.read(0, CHUNK)
+                with ready:
+                    pending.extend(data)
+                    ended[0] = not data
+                    ready.notify_all()
+                if not data:
+                    return
+
+        threading.Thread(target=gather, daemon=True).start()
         sent = 0
         while True:
-            data = os.read(0, CHUNK * 4)
+            with ready:
+                while not pending and not ended[0]:
+                    ready.wait()
+                data = bytes(pending[:UPLOAD_MAX])
+                del pending[:len(data)]
+                ready.notify_all()
             if not data:
                 self.request("DELETE", self.path)
                 os._exit(0)
