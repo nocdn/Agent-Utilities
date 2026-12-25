@@ -22,6 +22,14 @@ enum SettingsKey {
     static let remindersEnabled = "remindersEnabled"
     static let contactsEnabled = "contactsEnabled"
     static let motionEnabled = "motionEnabled"
+    /// Off by default, unlike the other features: health data is more personal.
+    static let healthEnabled = "healthEnabled"
+    /// iOS's Health sheet was answered. (It never says what was allowed.)
+    static let healthAsked = "healthAsked"
+    /// A receipt each time an agent reads health data. Off by default.
+    static let notifyOnHealthAccess = "notifyOnHealthAccess"
+    /// Ask the owner to unlock the phone when an agent wants health data while it's locked. On by default.
+    static let notifyOnHealthRequest = "notifyOnHealthRequest"
     /// The owner's saved places (JSON), watched with geofences for place triggers.
     static let savedPlaces = "savedPlaces"
     static let foundPlaces = "foundPlaces"
@@ -66,6 +74,9 @@ enum AppSettings {
     static var remindersEnabled: Bool { defaults.object(forKey: SettingsKey.remindersEnabled) as? Bool ?? true }
     static var contactsEnabled: Bool { defaults.object(forKey: SettingsKey.contactsEnabled) as? Bool ?? true }
     static var motionEnabled: Bool { defaults.object(forKey: SettingsKey.motionEnabled) as? Bool ?? true }
+    static var healthEnabled: Bool { defaults.bool(forKey: SettingsKey.healthEnabled) }
+    static var notifyOnHealthAccess: Bool { defaults.bool(forKey: SettingsKey.notifyOnHealthAccess) }
+    static var notifyOnHealthRequest: Bool { defaults.object(forKey: SettingsKey.notifyOnHealthRequest) as? Bool ?? true }
     static var authToken: String { defaults.string(forKey: SettingsKey.authToken)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
 
     /// The backend base URL, normalised (scheme added, trailing slash removed).
@@ -113,7 +124,7 @@ enum AppSettings {
         // Switches by key, for testing in the simulator: -AUSet sharingEnabled=1,backgroundUpdatesEnabled=1
         for pair in value(after: "-AUSet")?.split(separator: ",") ?? [] {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            guard parts.count == 2, [SettingsKey.sharingEnabled, SettingsKey.backgroundEnabled, SettingsKey.historyEnabled].contains(parts[0]) else { continue }
+            guard parts.count == 2, [SettingsKey.sharingEnabled, SettingsKey.backgroundEnabled, SettingsKey.historyEnabled, SettingsKey.healthEnabled, SettingsKey.notifyOnHealthAccess, SettingsKey.notifyOnHealthRequest, "testHealthLocked"].contains(parts[0]) else { continue }
             defaults.set(parts[1] == "1" || parts[1].lowercased() == "yes", forKey: parts[0])
         }
     }

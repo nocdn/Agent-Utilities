@@ -9,18 +9,22 @@
 /* Begin PBXBuildFile section */
 		01B976342B0AE5B90A8AB94C /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
 		070C63DC00624D12248104E2 /* reminder.png in Resources */ = {isa = PBXBuildFile; fileRef = DA98291D0FAB5C48AE286561 /* reminder.png */; };
+		0E85128B856333516B76D0B4 /* HealthCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFFE6E15E1DD4E02DA08EFE /* HealthCatalog.swift */; };
+		140F3E0B7054FA961980150B /* HealthSleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7BD77215F529CF21E014BF7 /* HealthSleep.swift */; };
 		15943E5425C8CA09F9316641 /* location.png in Resources */ = {isa = PBXBuildFile; fileRef = D7AAFB76DDC5D4E132074360 /* location.png */; };
 		22384B32D8ADC3850C25095A /* location.png in Resources */ = {isa = PBXBuildFile; fileRef = D7AAFB76DDC5D4E132074360 /* location.png */; };
 		32F67C6D72C0547B82125481 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
 		33DB5C2ECFBFC2960B548789 /* reminder.png in Resources */ = {isa = PBXBuildFile; fileRef = DA98291D0FAB5C48AE286561 /* reminder.png */; };
 		3548324B355768C8C7120597 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
 		3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
+		40C8C2C94A77587599CEE660 /* HealthRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D6A6CD2D4763EDDE88B4E2 /* HealthRecords.swift */; };
 		4AD18FEF19F5A96EFCED8DA4 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7206A0A28DA5C1B59ED854AB /* Notifier.swift */; };
 		4AFBC696AF99A04138A33C89 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 600D2778736E2BF9493E33BD /* UserNotifications.framework */; };
 		4FC2DD4EA5ACB7511CDF5285 /* AgentUtilitiesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */; };
 		5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		5E33CB208820BDD7CF87CC56 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
+		60DB7225EAD9F437CDED211F /* HealthReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE86F0A469A49FE12DF0F92E /* HealthReader.swift */; };
 		6AFE96AEAD8F3DD6E6F60E44 /* battery.png in Resources */ = {isa = PBXBuildFile; fileRef = E668829E63C41220A2663BB6 /* battery.png */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		6ECE078625D8E8FEDD830C3E /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */; };
@@ -29,26 +33,36 @@
 		7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		77805FEBF62E6C9C5B21EBAF /* PlaceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */; };
 		7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39D70768C49EFB972E755 /* ContentView.swift */; };
+		827F8EA3E45F2D5521A16425 /* health.png in Resources */ = {isa = PBXBuildFile; fileRef = 3AAE21662AE6F99DF7D87427 /* health.png */; };
 		8AFF7708E8109B49B6058799 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
+		8E5CB527A808738708842099 /* HealthAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01835F98C7106F70DD487A26 /* HealthAccess.swift */; };
 		8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
 		8EFF79554DC1B238C3E07734 /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB851C851A168CFE218F952 /* NotificationViewController.swift */; };
+		8F35A30FFBE7A23B6D0A44E6 /* HealthReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE86F0A469A49FE12DF0F92E /* HealthReader.swift */; };
 		912C9C6362E87028E84C8C69 /* NotificationPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */; };
 		9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */; };
 		9BF84E4E253F10092DF89F9D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD0389A0AA315E2359AACFF /* NotificationService.swift */; };
+		9E4C2ABD0683416D2048EDAB /* HealthAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01835F98C7106F70DD487A26 /* HealthAccess.swift */; };
+		A50454E58FFDDF0536324575 /* HealthWorkouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DB9710F12D9B6F2FC77E46 /* HealthWorkouts.swift */; };
 		A57BB7062005361C7F7D1162 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		A5C0FE3A81FC58529C8A3BD7 /* NotificationContent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A4DEE42C68069F97EA40495F /* NotificationContent.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AAB78E57AFA97638C9BB052A /* MediaProxy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 929A9A7EB18ADCE536ABADEB /* MediaProxy.swift */; };
 		AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994550786D7F021F84EA0380 /* LocationService.swift */; };
+		AC15010A54C4C05D9F923600 /* HealthSleep.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7BD77215F529CF21E014BF7 /* HealthSleep.swift */; };
 		B19A50B13BE2C38736805200 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
 		B8D7EEA521FE4D991B5B6B72 /* battery.png in Resources */ = {isa = PBXBuildFile; fileRef = E668829E63C41220A2663BB6 /* battery.png */; };
+		C5EB797549C11D83C76CC55B /* HealthWorkouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4DB9710F12D9B6F2FC77E46 /* HealthWorkouts.swift */; };
 		C7DD0D2B13A094CB12BAA812 /* PlacesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 607C6A2E47322A091C0188D8 /* PlacesStore.swift */; };
 		C94A2B57D368542C7E8AD711 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		CC7A09D9C90557926E260192 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */; };
 		E1FE3A1522BDB716452D814A /* AgentMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1331D233D25B2897638EF23C /* AgentMessageView.swift */; };
 		E7AA76018AE3F2C8EBE99CA9 /* CommandExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */; };
+		E882A01507EDE9AB9EB95743 /* health.png in Resources */ = {isa = PBXBuildFile; fileRef = 3AAE21662AE6F99DF7D87427 /* health.png */; };
 		E8F405B4528A1ECE777C6480 /* bell.png in Resources */ = {isa = PBXBuildFile; fileRef = 029C54D40461B5AB0C764029 /* bell.png */; };
 		E97948331029C397C91D9761 /* AgentConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F5D4CEC5DE00F2935A7FF45 /* AgentConnection.swift */; };
+		EB5337806A70E46C1EF28911 /* HealthCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFFE6E15E1DD4E02DA08EFE /* HealthCatalog.swift */; };
 		EFAA2A330C7F7DF56E312139 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
+		F456275D0AB32243055A4D5F /* HealthRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D6A6CD2D4763EDDE88B4E2 /* HealthRecords.swift */; };
 		F556699D1B11572AC7259D11 /* CommandExecutor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */; };
 /* End PBXBuildFile section */
 
@@ -86,11 +100,14 @@
 
 /* Begin PBXFileReference section */
 		00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunicationStyle.swift; sourceTree = "<group>"; };
+		01835F98C7106F70DD487A26 /* HealthAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthAccess.swift; sourceTree = "<group>"; };
 		029C54D40461B5AB0C764029 /* bell.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = bell.png; sourceTree = "<group>"; };
 		1331D233D25B2897638EF23C /* AgentMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentMessageView.swift; sourceTree = "<group>"; };
 		13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
+		2BFFE6E15E1DD4E02DA08EFE /* HealthCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthCatalog.swift; sourceTree = "<group>"; };
 		3235468ED4AC307D489D954C /* NotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		34B1B6E934B8C8C6B423DC28 /* CommandExecutor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandExecutor.swift; sourceTree = "<group>"; };
+		3AAE21662AE6F99DF7D87427 /* health.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = health.png; sourceTree = "<group>"; };
 		47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		600D2778736E2BF9493E33BD /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
 		607C6A2E47322A091C0188D8 /* PlacesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesStore.swift; sourceTree = "<group>"; };
@@ -104,7 +121,9 @@
 		9F5D4CEC5DE00F2935A7FF45 /* AgentConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentConnection.swift; sourceTree = "<group>"; };
 		A245BD3037AC9FB0D2242FAB /* LocationHistoryRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationHistoryRecorder.swift; sourceTree = "<group>"; };
 		A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceEditor.swift; sourceTree = "<group>"; };
+		A4DB9710F12D9B6F2FC77E46 /* HealthWorkouts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthWorkouts.swift; sourceTree = "<group>"; };
 		A4DEE42C68069F97EA40495F /* NotificationContent.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = NotificationContent.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A7BD77215F529CF21E014BF7 /* HealthSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSleep.swift; sourceTree = "<group>"; };
 		BD9832BB230DCEA068EF3165 /* AgentUtilities.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AgentUtilities.entitlements; sourceTree = "<group>"; };
 		C0F0D5C7A344C553ABC05DC5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CB1597B1FEDAFAEBCF808416 /* NotificationContent.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationContent.entitlements; sourceTree = "<group>"; };
@@ -115,8 +134,10 @@
 		DA9530E1900E0C861CC79378 /* AgentUtilities.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentUtilities.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA98291D0FAB5C48AE286561 /* reminder.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = reminder.png; sourceTree = "<group>"; };
 		E1A4C2B0179C4E79F24683A2 /* download.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = download.png; sourceTree = "<group>"; };
+		E3D6A6CD2D4763EDDE88B4E2 /* HealthRecords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthRecords.swift; sourceTree = "<group>"; };
 		E668829E63C41220A2663BB6 /* battery.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = battery.png; sourceTree = "<group>"; };
 		EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPrompt.swift; sourceTree = "<group>"; };
+		EE86F0A469A49FE12DF0F92E /* HealthReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthReader.swift; sourceTree = "<group>"; };
 		FBB851C851A168CFE218F952 /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
 		FBD0389A0AA315E2359AACFF /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		FFBBADEDBC4ED9CD30A2B3E7 /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
@@ -217,6 +238,13 @@
 				D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */,
 				D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */,
 				E1A4C2B0179C4E79F24683A2 /* download.png */,
+				3AAE21662AE6F99DF7D87427 /* health.png */,
+				01835F98C7106F70DD487A26 /* HealthAccess.swift */,
+				2BFFE6E15E1DD4E02DA08EFE /* HealthCatalog.swift */,
+				EE86F0A469A49FE12DF0F92E /* HealthReader.swift */,
+				E3D6A6CD2D4763EDDE88B4E2 /* HealthRecords.swift */,
+				A7BD77215F529CF21E014BF7 /* HealthSleep.swift */,
+				A4DB9710F12D9B6F2FC77E46 /* HealthWorkouts.swift */,
 				D7AAFB76DDC5D4E132074360 /* location.png */,
 				EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */,
 				DA98291D0FAB5C48AE286561 /* reminder.png */,
@@ -336,6 +364,7 @@
 				6AFE96AEAD8F3DD6E6F60E44 /* battery.png in Resources */,
 				C94A2B57D368542C7E8AD711 /* bell.png in Resources */,
 				5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */,
+				E882A01507EDE9AB9EB95743 /* health.png in Resources */,
 				22384B32D8ADC3850C25095A /* location.png in Resources */,
 				070C63DC00624D12248104E2 /* reminder.png in Resources */,
 			);
@@ -349,6 +378,7 @@
 				B8D7EEA521FE4D991B5B6B72 /* battery.png in Resources */,
 				E8F405B4528A1ECE777C6480 /* bell.png in Resources */,
 				5E33CB208820BDD7CF87CC56 /* download.png in Resources */,
+				827F8EA3E45F2D5521A16425 /* health.png in Resources */,
 				15943E5425C8CA09F9316641 /* location.png in Resources */,
 				33DB5C2ECFBFC2960B548789 /* reminder.png in Resources */,
 			);
@@ -366,6 +396,12 @@
 				607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */,
 				A57BB7062005361C7F7D1162 /* DeviceAPI.swift in Sources */,
 				8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */,
+				8E5CB527A808738708842099 /* HealthAccess.swift in Sources */,
+				0E85128B856333516B76D0B4 /* HealthCatalog.swift in Sources */,
+				8F35A30FFBE7A23B6D0A44E6 /* HealthReader.swift in Sources */,
+				40C8C2C94A77587599CEE660 /* HealthRecords.swift in Sources */,
+				AC15010A54C4C05D9F923600 /* HealthSleep.swift in Sources */,
+				C5EB797549C11D83C76CC55B /* HealthWorkouts.swift in Sources */,
 				912C9C6362E87028E84C8C69 /* NotificationPrompt.swift in Sources */,
 				9BF84E4E253F10092DF89F9D /* NotificationService.swift in Sources */,
 			);
@@ -396,6 +432,12 @@
 				7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */,
 				3A54DCF479EDBF36735C7AB6 /* DeviceAPI.swift in Sources */,
 				7581A3E4B7CF0D8C84AE7A6D /* DiagnosticsLog.swift in Sources */,
+				9E4C2ABD0683416D2048EDAB /* HealthAccess.swift in Sources */,
+				EB5337806A70E46C1EF28911 /* HealthCatalog.swift in Sources */,
+				60DB7225EAD9F437CDED211F /* HealthReader.swift in Sources */,
+				F456275D0AB32243055A4D5F /* HealthRecords.swift in Sources */,
+				140F3E0B7054FA961980150B /* HealthSleep.swift in Sources */,
+				A50454E58FFDDF0536324575 /* HealthWorkouts.swift in Sources */,
 				9A4C3DCE5F9B706BBE409AB7 /* LocationHistoryRecorder.swift in Sources */,
 				AB04F97CC9E31D672A572758 /* LocationService.swift in Sources */,
 				AAB78E57AFA97638C9BB052A /* MediaProxy.swift in Sources */,

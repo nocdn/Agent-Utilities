@@ -87,15 +87,17 @@ final class NotificationService: UNNotificationServiceExtension {
                 content.title = outcome.summary.title
                 content.body = outcome.summary.body
                 if outcome.needsUser {
-                    // Even a read needs the owner now: make it a real, time-sensitive alert.
-                    content.threadIdentifier = "agent-requests"
-                    content.interruptionLevel = .timeSensitive
+                    // Even a read needs the owner now: make it a real alert. Asking to unlock the phone isn't worth
+                    // breaking through a Focus: an agent may be reading a morning summary while they sleep.
+                    if outcome.locked { await CommandExecutor.clearNotifications(thread: HealthReader.unlockThread) }
+                    content.threadIdentifier = outcome.locked ? HealthReader.unlockThread : "agent-requests"
+                    content.interruptionLevel = outcome.locked ? .active : .timeSensitive
                     content.sound = .default
                 } else if outcome.ranHere, let command = info["command"] as? String,
-                          CommandExecutor.leavesBatteryReceipt(command, params: info["params"] as? [String: Any] ?? [:]) {
+                          let thread = CommandExecutor.receiptThread(command, params: info["params"] as? [String: Any] ?? [:]) {
                     // The owner wants to know about this read: keep it (the newest one only) instead of removing it.
-                    await CommandExecutor.clearNotifications(thread: CommandExecutor.batteryThread)
-                    content.threadIdentifier = CommandExecutor.batteryThread
+                    await CommandExecutor.clearNotifications(thread: thread)
+                    content.threadIdentifier = thread
                     content.interruptionLevel = .active
                 }
             }
@@ -111,7 +113,7 @@ final class NotificationService: UNNotificationServiceExtension {
 
     /// Returns the notification text to show, whether the owner must act and whether the command ran here (otherwise
     /// the app ran it, and posts its own receipt), or nil to keep the server's text.
-    private static func runCommand(_ info: [AnyHashable: Any]) async -> (summary: RequestClaims.Summary, needsUser: Bool, ranHere: Bool)? {
+    private static func runCommand(_ info: [AnyHashable: Any]) async -> (summary: RequestClaims.Summary, needsUser: Bool, ranHere: Bool, locked: Bool)? {
         guard let id = info["requestId"] as? String, let command = info["command"] as? String else { return nil }
         guard let params = info["params"] as? [String: Any] else {
             // Parameters too large for a push: the app fetches them when the owner taps.
@@ -121,7 +123,7 @@ final class NotificationService: UNNotificationServiceExtension {
             // The app is already on it (or finished); show what it did.
             DiagnosticsLog.log("command \(id.prefix(8)) \(command) claimed by the app")
             let isRead = CommandExecutor.readOnly.contains(command)
-            if let saved = await RequestClaims.deliverSaved(id, waiting: isRead ? 1.5 : 8) { return (saved.summary, false, false) }
+            if let saved = await RequestClaims.deliverSaved(id, waiting: isRead ? 1.5 : 8) { return (saved.summary, false, false, false) }
             // iOS may have suspended the app halfway. A change must never run twice, but a read can.
             guard isRead else { return nil }
         }
@@ -134,23 +136,25 @@ final class NotificationService: UNNotificationServiceExtension {
             RequestClaims.finish(id, summary: summary, message: message)
             let delivered = await DeviceAPI.post(message, attempts: 3)
             if delivered { RequestClaims.markDelivered(id) }
-            DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
-            return (summary, false, true)
+            DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered) peak=\(DiagnosticsLog.peakMemory)")
+            return (summary, false, true, false)
         } catch {
             let failure = CommandError.wrap(error)
-            if failure.code == "permission_needed" {
-                // Only the app can show the permission prompt: hand the request back and ask the owner to tap.
+            let locked = failure.code == HealthAccess.locked.code && AppSettings.notifyOnHealthRequest
+            if failure.code == "permission_needed" || locked {
+                // Only the app can show the permission prompt, and only an unlocked phone can read Health: hand the
+                // request back and ask the owner to tap.
                 RequestClaims.release(id)
-                await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": failure.message])
-                DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
-                return (CommandExecutor.prompt(command, params: params, error: failure), true, true)
+                await DeviceAPI.post(["type": "request_state", "requestId": id, "state": "awaiting_user", "code": failure.code, "message": failure.message])
+                DiagnosticsLog.log("command \(id.prefix(8)) needs \(locked ? "unlocking" : failure.feature ?? "permission")")
+                return (CommandExecutor.prompt(command, params: params, error: failure), true, true, locked)
             }
             let summary = RequestClaims.Summary(title: "Agent request failed", body: failure.message)
             let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
             RequestClaims.finish(id, summary: summary, message: message)
             if await DeviceAPI.post(message, attempts: 3) { RequestClaims.markDelivered(id) }
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code)")
-            return (summary, false, true)
+            return (summary, false, true, false)
         }
     }
 }

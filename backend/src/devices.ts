@@ -4,6 +4,7 @@ import type { ServerWebSocket } from "bun";
 import type { Apns, ApnsEnvironment, PushResult } from "./apns";
 import { sanitizeToolsets, type DeviceToolset } from "./deviceTools";
 import { distanceMeters } from "./geo";
+import { healthCommandNames } from "./healthTools";
 import { isRough, type LocationHistory } from "./history";
 import type { BatteryTriggers } from "./batteryTriggers";
 import { sanitizePlaces, type PlaceTriggers, type SavedPlace } from "./places";
@@ -84,7 +85,7 @@ export interface DeviceHistoryStatus {
 /** How long a battery check waits: the notification extension answers in a few seconds, or the phone is off or offline. */
 const BATTERY_TIMEOUT_MS = 15_000;
 
-/** What iPhone builds from before capability reporting can do. */
+/** What every iPhone build can do; newer ones report the rest in their hello. */
 const LEGACY_IPHONE_CAPABILITIES = new Set([
   "get_current_location", "get_last_known_location", "send_notification", "list_reminder_lists", "list_reminders",
   "get_reminder", "create_reminder", "create_reminders", "update_reminder", "complete_reminder", "delete_reminder",
@@ -125,7 +126,7 @@ interface Settlement {
 
 export type CommandOutcome =
   | { status: "ok"; result: unknown; deliveries: string[]; latencyMs: number }
-  | { status: "error" | "timeout" | "offline"; code: string; message: string; deliveries: string[]; latencyMs: number };
+  | { status: "error" | "timeout" | "offline"; code: string; message: string; /** What the phone is waiting for its owner to do. */ reason?: string; deliveries: string[]; latencyMs: number };
 
 export interface AgentNotification {
   title: string;
@@ -172,6 +173,8 @@ interface PendingRequest {
   createdAt: number;
   state: RequestState;
   stateMessage?: string;
+  /** Why the phone waits for its owner (`locked`: Health can only be read once they unlock it). */
+  stateCode?: string;
   settled: boolean;
   resolve: (result: Settlement) => void;
   /** Called when the owner is shown a notification and has to act; extends the wait. */
@@ -279,9 +282,8 @@ export class DeviceHub {
 
   /** Finds a device by id or (partial, case-insensitive) name. Defaults to the most recently seen device. */
   supports(device: DeviceRecord, capability: string): boolean {
-    if (SERVER_TOOLS.includes(capability)) return device.platform !== "macOS";
-    if (device.capabilities) return device.capabilities.includes(capability);
-    return device.platform !== "macOS" && LEGACY_IPHONE_CAPABILITIES.has(capability);
+    if (device.platform === "macOS") return device.capabilities?.includes(capability) ?? false;
+    return SERVER_TOOLS.includes(capability) || LEGACY_IPHONE_CAPABILITIES.has(capability) || Boolean(device.capabilities?.includes(capability));
   }
 
   /** The device to run a tool on: the one named, or the most recently active one that supports the tool. */
@@ -376,6 +378,7 @@ export class DeviceHub {
         if (request && !request.settled) {
           request.state = message.state as RequestState;
           request.stateMessage = message.message;
+          request.stateCode = message.code;
           log(`request ${request.id} → ${request.state}${request.stateMessage ? ` (${request.stateMessage})` : ""}`);
           if (request.state === "awaiting_user") request.onUserPrompt?.();
         }
@@ -791,7 +794,9 @@ export class DeviceHub {
     });
     const settlement = await Promise.race([settled, timeout]);
     timers.forEach(clearTimeout);
-    if (device.platform === "macOS" || request.background) this.pending.delete(requestId);
+    // Health data is only sent while an agent waits for it: unlocking the phone later must not still answer.
+    const tooLate = !settlement && request.stateCode === "locked";
+    if (device.platform === "macOS" || request.background || tooLate) this.pending.delete(requestId);
     return { settlement, offline: false, deliveries, latencyMs: Date.now() - started, request };
   }
 
@@ -880,6 +885,7 @@ export class DeviceHub {
       message: waitingOnUser
         ? `The device asked its owner to approve this via a notification (${request.stateMessage ?? "a permission is needed"}). It will run as soon as they tap it; check again shortly.`
         : `The device did not answer within ${Math.round(latencyMs / 1000)}s. If the owner taps the notification, the command still runs.`,
+      reason: waitingOnUser ? request.stateMessage : undefined,
       deliveries,
       latencyMs,
     };
@@ -1035,6 +1041,7 @@ function alertText(request: PendingRequest): { title: string; body: string } {
     get_steps: "read your step count",
     get_device_status: "check your phone's status",
     get_battery_level: "check your battery level",
+    ...Object.fromEntries([...healthCommandNames].map((name) => [name, "read your health data"])),
   };
   const action = actions[request.command ?? ""] ?? "run a command";
   return { title: "Agent request", body: `An agent wants to ${action}. Tap to continue.` };

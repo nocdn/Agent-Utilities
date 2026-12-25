@@ -38,6 +38,8 @@
 	</dict>
 	<key>NSContactsUsageDescription</key>
 	<string>Agent Utilities lets the AI agents connected to your server look up people in your contacts.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Agent Utilities lets the AI agents connected to your server read the health and fitness data you choose here. It never changes anything, and your server doesn't store it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Agent Utilities connects to your self-hosted server, which may be on your local network.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

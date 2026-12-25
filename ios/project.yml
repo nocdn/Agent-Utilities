@@ -31,6 +31,7 @@ targets:
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
         com.apple.developer.usernotifications.communication: true
+        com.apple.developer.healthkit: true
         com.apple.security.application-groups:
           - group.bartoszbak.org.agent-utilities
     info:
@@ -61,6 +62,7 @@ targets:
         NSRemindersUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
         NSContactsUsageDescription: Agent Utilities lets the AI agents connected to your server look up people in your contacts.
         NSMotionUsageDescription: Agent Utilities lets the AI agents connected to your server read your step count and motion activity.
+        NSHealthShareUsageDescription: Agent Utilities lets the AI agents connected to your server read the health and fitness data you choose here. It never changes anything, and your server doesn't store it.
         NSUserActivityTypes:
           - INSendMessageIntent
         NSAppTransportSecurity:
@@ -87,6 +89,7 @@ targets:
     entitlements:
       path: NotificationService/NotificationService.entitlements
       properties:
+        com.apple.developer.healthkit: true
         com.apple.security.application-groups:
           - group.bartoszbak.org.agent-utilities
     info:
@@ -99,6 +102,7 @@ targets:
         NSRemindersUsageDescription: Agent Utilities lets the AI agents connected to your server read, add and complete your reminders.
         NSContactsUsageDescription: Agent Utilities lets the AI agents connected to your server look up people in your contacts.
         NSMotionUsageDescription: Agent Utilities lets the AI agents connected to your server read your step count and motion activity.
+        NSHealthShareUsageDescription: Agent Utilities lets the AI agents connected to your server read the health and fitness data you choose here. It never changes anything, and your server doesn't store it.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService

@@ -4,6 +4,7 @@ import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./de
 import type { Config } from "./config";
 import { macCommands, macCommandNames, validateMacArgs } from "./macTools";
 import { distanceMeters, formatInZone, isValidTimeZone } from "./geo";
+import { compactJson, orderFields, healthCommandNames, healthCommands, MAX_HEALTH_ANSWER, type HealthCommand } from "./healthTools";
 import { isRough, ROUGH_ACCURACY_M } from "./history";
 import {
   DEFAULT_LOCATION_RADIUS,
@@ -54,6 +55,9 @@ const SSH_CAPABILITY = "ssh_open";
 const BATTERY_MAX_AGE_S = 30;
 /** A new battery trigger only needs to know roughly where the battery is. */
 const BATTERY_TRIGGER_MAX_AGE_S = 300;
+/** Health reads: the phone gives up after 24 s by itself, and a locked phone gets a while to be unlocked. */
+const HEALTH_TIMEOUT_MS = 35_000;
+const HEALTH_UNLOCK_MS = 45_000;
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "agent-utilities", title: "Agent Utilities", version: "1.0.0" };
 
@@ -66,6 +70,7 @@ Battery triggers: to do something when the iPhone's battery gets low ("when my b
 Use send_notification to message the user on their phone (title, up to ~4 lines of body, optional link); it arrives even when the app is closed. Prefer plain notifications without options by default — only attach options (2 to 10 choices) when you genuinely need a decision or confirmation from the user (e.g. an approval or a choice that blocks what to do next). When options are given, they appear in the notification's long-press menu (and in the app sheet if tapped): send_notification waits up to wait_seconds (0–20s, default 15s) for a quick reply, and if still pending returns a prompt_id so you can subscribe to the notification.responded event (filtered by prompt) to be woken whenever they respond later, or poll with get_notification_response.
 Reminders (Apple Reminders, synced via iCloud): list_reminder_lists, list_reminders (filter by list, status, due range, text), get_reminder, create_reminder, create_reminders (batch: prefer it for several items), update_reminder (also moves, completes or reopens), complete_reminder, delete_reminder, create_reminder_list, update_reminder_list, delete_reminder_list. Reminders support due dates (all-day or timed), alerts, location alerts (arriving/leaving a place), repeats, priority, notes and links.
 Also: search_contacts (names, phone numbers, emails, addresses, birthdays), get_motion_activity (walking/driving/stationary timeline), get_steps (pedometer), get_battery_level (how charged the iPhone is and whether it's charging) and get_device_status (network, storage, thermal state, permissions, and the battery too).
+Health and Fitness (Apple Health on the iPhone, read-only, always live): get_health_summary (days at a glance), get_workouts and get_workout (splits, zones, route), get_sleep, query_health_data (any of about 200 types over any period, raw or per hour/day/week/month), list_health_data (what there is) and get_health_profile (age, height, weight, goals, zones). iOS locks this data about 10 minutes after the phone is locked: with code locked or awaiting_user, tell the user to unlock their iPhone and try again; don't keep retrying. Empty results mean nothing was recorded or the user doesn't share that type, which iOS doesn't reveal, so don't state that they have no such data. This is private: use it only for what the user asked, and don't pass it to other people or services. You aren't their doctor: describe what the data shows, and suggest a professional for anything worrying.
 Mac tools (run by the Agent Utilities menu bar app on the user's Mac, which must be awake and online):
 - Apple Notes (synced with the iPhone via iCloud): list_note_folders, list_notes, search_notes (full text, ranked, with excerpts), get_note (Markdown by default), create_note and update_note (Markdown in; append, prepend, replace or exact find-and-replace edits), move_note, delete_note (to Recently Deleted), create_note_folder, rename_note_folder, delete_note_folder, show_note.
 - Messages, read-only (iMessage, SMS and RCS history synced to the Mac): list_chats, search_messages (text plus filters for person, conversation, dates, direction, service, attachments, read state; optional context), get_chat_messages (transcripts with paging), get_message, list_message_attachments, get_unread_messages, get_message_stats. People can be named by contact name, phone number or email. Never quote private messages beyond what the user asked for.
@@ -905,6 +910,19 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       run: async (args) => getNotificationResponseTool(args ?? {}),
     },
     ...commandTools(hub, config, deviceProperty),
+    ...healthCommands.map((command): Tool => ({
+      name: command.name,
+      title: command.title,
+      description: command.description,
+      inputSchema: {
+        type: "object",
+        properties: { ...command.properties, device: deviceProperty },
+        ...(command.required ? { required: command.required } : {}),
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+      run: async (args) => readHealth(command, args ?? {}),
+    })),
   ];
 
   if (media) {
@@ -952,6 +970,37 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
           : undefined,
       next_steps: nextSteps,
     });
+  }
+
+  /** Asks the phone about Health data. Never kept here: the answer goes to the agent and nowhere else. */
+  async function readHealth(command: HealthCommand, { device: query, ...params }: Record<string, any>): Promise<ToolResult> {
+    const unknown = Object.keys(params).find((key) => !Object.hasOwn(command.properties, key));
+    if (unknown) return jsonResult({ status: "error", code: "invalid", message: `Unknown field: ${unknown}. Allowed: ${Object.keys(command.properties).join(", ") || "none"}.` }, true);
+    const device = hub.find(query, command.name);
+    if (!device) {
+      const phone = hub.list().find((d) => d.platform !== "macOS" && (!query || hub.find(query)?.id === d.id));
+      if (!phone) return noDevice(hub, query, command.name);
+      return jsonResult({ status: "error", code: "update_needed", device: phone.name, message: `${phone.name}'s Agent Utilities app is too old to read Health data. Ask the user to update it, then open it once.` }, true);
+    }
+    console.log(new Date().toISOString(), "[mcp]", `command ${command.name}`);
+    const outcome = await hub.runCommand(device, command.name, params, {
+      timeoutMs: Math.max(config.defaultTimeoutMs, HEALTH_TIMEOUT_MS),
+      userResponseMs: Math.max(config.userResponseMs, HEALTH_UNLOCK_MS),
+      readOnly: true,
+    });
+    if (outcome.status !== "ok") {
+      const message =
+        outcome.code === "awaiting_user"
+          ? `${device.name} asked its owner for help and they haven't responded yet: ${outcome.reason ?? "the phone has to be unlocked"} Ask them to unlock the iPhone (or open Agent Utilities), then call this again.`
+          : outcome.message;
+      return jsonResult({ status: outcome.status, code: outcome.code, device: device.name, message }, true);
+    }
+    const result = orderFields({ ...(outcome.result as Record<string, unknown>), status: "ok", device: device.name }) as Record<string, unknown>;
+    const text = compactJson(result);
+    if (text.length > MAX_HEALTH_ANSWER) {
+      return jsonResult({ status: "error", code: "too_long", device: device.name, message: "That's more data than fits in one answer. Ask for a shorter period, fewer types, a larger bucket or a lower limit." }, true);
+    }
+    return { content: [{ type: "text", text }], structuredContent: result };
   }
 
   async function batteryLevel(args: Record<string, any>): Promise<ToolResult> {
@@ -1760,9 +1809,10 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         try {
           const args = message.params?.arguments ?? {};
           // Browser, media and notification calls (and the note of a battery trigger, often a message to send) can carry
-          // sensitive text or files, and an SSH session's id is its key: log which arguments came, not their values.
+          // sensitive text or files, what's asked about someone's health is private too, and an SSH session's id is its
+          // key: log which arguments came, not their values.
           const shown =
-            tool.name.startsWith("browser_") || ["download_media", "send_notification", "create_battery_trigger", "open_ssh_session", "close_ssh_session"].includes(tool.name)
+            tool.name.startsWith("browser_") || healthCommandNames.has(tool.name) || ["download_media", "send_notification", "create_battery_trigger", "open_ssh_session", "close_ssh_session"].includes(tool.name)
               ? Object.keys(args).join(",")
               : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);

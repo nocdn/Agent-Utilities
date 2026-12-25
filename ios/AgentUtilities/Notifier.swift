@@ -51,6 +51,22 @@ enum Notifier {
         await post(content, id: identifier(for: requestID), avatar: .command(command))
     }
 
+    /// Asks the owner to unlock the phone so a waiting Health request can be answered. The notification extension usually
+    /// shows this itself (as the request's own push), so it's given a moment first: one alert, not two.
+    static func postUnlockPrompt(requestID: String, command: String, text: RequestClaims.Summary) async {
+        try? await Task.sleep(for: .seconds(2))
+        let id = identifier(for: requestID)
+        guard await UNUserNotificationCenter.current().deliveredNotifications().contains(where: { $0.request.identifier == id }) == false else { return }
+        await CommandExecutor.clearNotifications(thread: HealthReader.unlockThread)
+        let content = UNMutableNotificationContent()
+        content.title = text.title
+        content.body = text.body
+        content.sound = .default
+        content.threadIdentifier = HealthReader.unlockThread
+        content.userInfo = ["requestId": requestID, "kind": "command"]
+        await post(content, id: id, avatar: .command(command))
+    }
+
     /// Informational receipt after an agent changed something (Settings → Reminder changes).
     static func postReceipt(_ text: RequestClaims.Summary, command: String, thread: String) async {
         let content = UNMutableNotificationContent()

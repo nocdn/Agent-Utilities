@@ -2,6 +2,7 @@ import Contacts
 import CoreLocation
 import CoreMotion
 import EventKit
+import HealthKit
 import SwiftUI
 import UserNotifications
 
@@ -73,6 +74,9 @@ struct SettingsView: View {
     @AppStorage(SettingsKey.remindersEnabled, store: AppSettings.defaults) private var remindersEnabled = true
     @AppStorage(SettingsKey.contactsEnabled, store: AppSettings.defaults) private var contactsEnabled = true
     @AppStorage(SettingsKey.motionEnabled, store: AppSettings.defaults) private var motionEnabled = true
+    @AppStorage(SettingsKey.healthEnabled, store: AppSettings.defaults) private var healthEnabled = false
+    @AppStorage(SettingsKey.notifyOnHealthAccess, store: AppSettings.defaults) private var notifyOnHealthAccess = false
+    @AppStorage(SettingsKey.notifyOnHealthRequest, store: AppSettings.defaults) private var notifyOnHealthRequest = true
     @StateObject private var permissions = FeaturePermissions()
     @ObservedObject private var location = LocationService.shared
     @ObservedObject private var connection = AgentConnection.shared
@@ -160,6 +164,26 @@ struct SettingsView: View {
                         }
                     }
 
+                    Toggle(isOn: $notifyOnHealthAccess) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Health access")
+                            Text("Tell me each time an agent reads my health data.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(healthEnabled == false)
+
+                    Toggle(isOn: $notifyOnHealthRequest) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Health requests")
+                            Text("Ask me to unlock this iPhone when an agent wants health data while it's locked. With this off, those requests fail.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(healthEnabled == false)
+
                     Toggle(isOn: $notifyOnRequest) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Reminder changes")
@@ -228,6 +252,19 @@ struct SettingsView: View {
                     featureToggle("Reminders", isOn: $remindersEnabled, detail: "Let agents read, add, change and complete reminders, including timed, repeating and location-based ones.", status: permissions.reminders, feature: .reminders)
                     featureToggle("Contacts", isOn: $contactsEnabled, detail: "Let agents look up people's phone numbers, email addresses and addresses.", status: permissions.contacts, feature: .contacts)
                     featureToggle("Motion & Fitness", isOn: $motionEnabled, detail: "Let agents read your step count and whether you're walking, driving or still.", status: permissions.motion, feature: .motion)
+                    featureToggle("Health", isOn: $healthEnabled, detail: "Let agents read your workouts, heart rate, sleep, activity rings and everything else in Health. They can't change anything, and nothing is stored on your server.", status: permissions.health, feature: .health)
+                    if healthEnabled, permissions.health == .allowed {
+                        Button {
+                            Task { await permissions.requestMedications() }
+                        } label: {
+                            Label("Share Medications…", systemImage: "pills")
+                        }
+                        Button {
+                            Task { await permissions.requestPrescriptions() }
+                        } label: {
+                            Label("Share Glasses Prescriptions…", systemImage: "eyeglasses")
+                        }
+                    }
 
                     LabeledContent("Notifications", value: permissions.notifications.label)
                     if permissions.notifications == .notDetermined {
@@ -243,7 +280,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Agent Access")
                 } footer: {
-                    Text("Agents can send you notifications whenever notifications are allowed. Each feature also needs its iOS permission; turning one on asks for it.")
+                    Text("Agents can send you notifications whenever notifications are allowed. Each feature also needs its iOS permission; turning one on asks for it. To change what Health shares, go to the Health app → your picture → Apps → Agent Utilities. iOS locks Health data about 10 minutes after the iPhone is locked, until you unlock it.")
                 }
 
                 Section {
@@ -387,6 +424,10 @@ struct SettingsView: View {
             .onChange(of: remindersEnabled) { _, enabled in featureChanged(.reminders, enabled: enabled) }
             .onChange(of: contactsEnabled) { _, enabled in featureChanged(.contacts, enabled: enabled) }
             .onChange(of: motionEnabled) { _, enabled in featureChanged(.motion, enabled: enabled) }
+            .onChange(of: healthEnabled) { _, enabled in featureChanged(.health, enabled: enabled) }
+            .onChange(of: notifyOnHealthAccess) { _, enabled in
+                if enabled { Task { await Notifier.requestAuthorization() } }
+            }
             .task { await permissions.refresh() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
                 Task { await permissions.refresh() }
@@ -505,7 +546,7 @@ struct SettingsView: View {
 /// iOS permission state of the agent features, for the Settings screen.
 @MainActor
 final class FeaturePermissions: ObservableObject {
-    enum Feature { case reminders, contacts, motion }
+    enum Feature { case reminders, contacts, motion, health }
 
     enum Status: Equatable {
         case allowed, notDetermined, denied
@@ -522,6 +563,8 @@ final class FeaturePermissions: ObservableObject {
     @Published private(set) var reminders: Status = .notDetermined
     @Published private(set) var contacts: Status = .notDetermined
     @Published private(set) var motion: Status = .notDetermined
+    /// Allowed once iOS's Health sheet was answered: iOS never tells apps what was turned on in it.
+    @Published private(set) var health: Status = HealthAccess.wasAsked ? .allowed : .notDetermined
     @Published private(set) var notifications: Status = .notDetermined
 
     func refresh() async {
@@ -539,6 +582,11 @@ final class FeaturePermissions: ObservableObject {
         case .authorized: motion = .allowed
         case .notDetermined: motion = .notDetermined
         default: motion = .denied
+        }
+        if HKHealthStore.isHealthDataAvailable() == false {
+            health = .denied
+        } else {
+            health = await HealthAccess.needsAsking() ? .notDetermined : .allowed
         }
         switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
         case .authorized, .provisional, .ephemeral: notifications = .allowed
@@ -567,8 +615,31 @@ final class FeaturePermissions: ObservableObject {
                     }
                 }
             }
+        case .health:
+            do {
+                try await HealthAccess.request()
+            } catch {
+                DiagnosticsLog.log("health: permission failed: \(error.localizedDescription)")
+            }
         }
         await refresh()
+    }
+
+    /// Medications have a sheet of their own, where the owner picks which ones to share.
+    func requestMedications() async {
+        do {
+            try await HealthAccess.requestMedications()
+        } catch {
+            DiagnosticsLog.log("health: medications failed: \(error.localizedDescription)")
+        }
+    }
+
+    func requestPrescriptions() async {
+        do {
+            try await HealthAccess.requestPrescriptions()
+        } catch {
+            DiagnosticsLog.log("health: prescriptions failed: \(error.localizedDescription)")
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Agent Utilities
 
-Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. From your iPhone, agents can get your **live location** (a fresh GPS fix, usually in under a second) and your **location history** (where you've been, as a timeline of places and journeys), read and manage **Apple Reminders**, **send you notifications**, look up **contacts**, and read **steps, motion activity and device status**.
+Agent Utilities gives AI agents controlled access to your own devices through an MCP server you host yourself. From your iPhone, agents can get your **live location** (a fresh GPS fix, usually in under a second) and your **location history** (where you've been, as a timeline of places and journeys), read and manage **Apple Reminders**, **send you notifications**, look up **contacts**, read your **Health and Fitness data** (workouts, heart rate, sleep and about 200 more types), and read **steps, motion activity and device status**.
 
 ```
 ┌────────────┐  MCP (HTTP)   ┌──────────────────────┐  WebSocket / APNs push  ┌──────────────────┐
@@ -24,7 +24,7 @@ The app deliberately does **not** keep any always-on location service. A continu
 
 If the app can't get a fix in the background itself (for example with only *While Using* access), it posts its own notification asking you to open it, and tells the server it is `awaiting_user`. Whenever you're asked to tap a notification, the agent's call keeps waiting for at least another 30 s (`USER_RESPONSE_SECONDS`), even past its normal timeout. If location permission hasn't been granted yet, tapping opens the app, shows the iOS prompt and answers as soon as you allow it. If the agent's call has already timed out by the time you tap, the fresh location is stored and `get_last_known_location` returns it.
 
-**Settings → Notifications** on the phone decides what you hear about: *Location access* (a receipt each time an agent reads your location, last known location, places or history; off by default), *Location requests* (the tap-to-share alerts above; on by default, and with it off those requests fail instead), *Battery checks* (a receipt each time an agent reads the battery; off by default; the server's own checks for a [battery trigger](#battery-triggers) don't count) and *Reminder changes*.
+**Settings → Notifications** on the phone decides what you hear about: *Location access* (a receipt each time an agent reads your location, last known location, places or history; off by default), *Location requests* (the tap-to-share alerts above; on by default, and with it off those requests fail instead), *Battery checks* (a receipt each time an agent reads the battery; off by default; the server's own checks for a [battery trigger](#battery-triggers) don't count), *Health access* (a receipt each time an agent reads Health data; off by default), *Health requests* (an alert when an agent wants Health data while the iPhone is locked; on by default) and *Reminder changes*.
 
 Requests are refused when *Share location with agents* is off or iOS location access is denied. The agent gets a clear error code (`sharing_disabled`, `denied`) instead of a hang.
 
@@ -56,6 +56,12 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 | `get_battery_level` | How charged the iPhone is (`battery_percent`, in iOS's 5% steps), `state` (`charging`, `full`, `unplugged`), `plugged_in` and Low Power Mode. Asks the phone live, even when the app is closed; a reading under `max_age_seconds` (default 30) old is reused. If the phone can't be reached within 15 s, `last_known` has its last reported level and age. `triggers` lists the active battery triggers. |
 | `create_battery_trigger` | Wakes an agent when the battery drops to `percent` (5–95), e.g. "when my battery gets to 15%, text my brother". Takes an optional `note` (sent back in the event), `repeat` (default: once) and `expires_in_days`. Returns the trigger id, the event to subscribe to and the level now, or `already_reached` if the battery is already that low (see [Battery triggers](#battery-triggers)). |
 | `cancel_battery_trigger` / `test_battery_trigger` | Stops a battery trigger, or sends a test event for it right away. |
+| `get_health_summary` | Health and fitness day by day (up to 31 days): activity rings, steps, energy, heart rate, HRV, sleep, workouts, weight and more, plus the latest value of things measured now and then (see [Health and Fitness](#health-and-fitness)). |
+| `get_workouts` / `get_workout` | Workouts with totals per activity, and one in full: every statistic recorded with it, splits, heart rate zones, laps, pauses, any series over time (heart rate, power, cadence…), heart rate recovery and, with `route: true`, the GPS route. |
+| `get_sleep` | Night by night: hours asleep, stages, awakenings, efficiency, naps, overnight heart rate, HRV, breathing, blood oxygen and wrist temperature, and averages. |
+| `query_health_data` | Any of about 200 Health data types over any period, as single readings or grouped from per minute to per year (`bucket`), optionally from one `source`. |
+| `list_health_data` | Which types have data, with units, first and latest dates and the latest value. |
+| `get_health_profile` | Age, sex, height, weight, blood type, resting heart rate, VO2 max, activity goals, heart rate zones and medications. |
 | `open_ssh_session` | A temporary SSH connection to the Mac (`minutes`, 5–480, default 60; pass `session_id` to extend one), so an agent runs commands from its own cloud computer with a normal `ssh`. Returns a one-line `setup` command and the `ssh` command to use. Dangerous commands are blocked on the Mac (see [SSH sessions](#ssh-sessions)). |
 | `close_ssh_session` | Ends a session: its connections close, what it started stops and its key stops working. |
 | `get_device_status` | Battery, Low Power Mode, thermal state, network, storage, local time and time zone, and every feature's permission. |
@@ -91,6 +97,17 @@ There is no continuous GPS, no `CLBackgroundActivitySession` and `showsBackgroun
 **Building the timeline.** Visits become stays. An open visit (iOS hasn't reported leaving yet) ends at the next visit or the first point more than 300 m away; otherwise it's ongoing. A gap of 45 minutes or more between two points becomes an inferred stay near the first one, since significant-change updates stop while you stay put. The points between stays become moves: straight-line distance, so real routes are longer. Rough points (worse than ±200 m) never count towards a route, its distance or where a stay was. They can still show that you left a place, when they're too far away for their error to explain. `get_location_history` counts them as `rough_points` and marks them `rough`.
 
 **Checking on it.** The server logs every stored point and visit, every query and every prune under `[history]` (accuracy, source and times only, never coordinates or place names): `docker compose logs agent-utilities | grep history`. The phone logs refinements, visits, uploads and queue sizes to its diagnostics log (lines starting `history:`), and reports in each `hello` whether significant-change and visit monitoring are registered, how many items are queued, and the last event, upload and error. `list_devices` (`location_history`) and `get_location_history` (`recording`) show that report.
+
+## Health and Fitness
+
+Agents can read everything in Apple Health except clinical records: every quantity (steps, heart rate, power, nutrition…), every category (sleep, symptoms, cycle tracking, mindful minutes…), workouts with their routes, activity rings, ECGs, heartbeat series, blood pressure, State of Mind, mental wellbeing questionnaires, food, medications and doses, audiograms and vision prescriptions. Access is read-only.
+
+- **Live only.** The iPhone answers each question from its own Health store. The server passes the answer on without storing or logging it (it logs the names of the arguments, not their values).
+- **Off by default.** Turn on **Settings → Agent Access → Health**. In iOS's sheet, tap **Select All**, **Continue**, then choose **All Recorded Data and Future Data** (the other choice shares only the past 30 days, and answers then say so in `shared_since`) and **Allow**. **Share Medications…** and **Share Glasses Prescriptions…** below the switch open iOS's separate pickers for those. Change what's shared later in the Health app → your picture → Apps → Agent Utilities.
+- **While the iPhone is locked**, iOS encrypts Health data about 10 minutes after locking. A question that comes in then shows *Unlock to share Health data* and waits up to 45 s; if you unlock and tap in time, the agent gets its answer, otherwise it gets `awaiting_user` and nothing is sent when you unlock later. With *Health requests* off, the agent gets `locked` straight away.
+- **iOS never says what wasn't shared**: a type that's switched off looks the same as one without data, so answers say "no data, or it isn't shared".
+- Totals per hour, day and so on are HealthKit's own, which count a walk recorded by both watch and phone once. Sleep recorded by several apps uses the one with stages.
+- Answers stay compact (tables of rows), and one longer than 300,000 characters is refused with a hint to narrow the question.
 
 ## Place triggers
 
@@ -202,13 +219,13 @@ xcodegen generate            # project.yml is the source of truth; the generated
 open AgentUtilities.xcodeproj
 ```
 
-The app targets iOS 26+ and uses automatic signing with team `7CAU3XFRLQ`. Its capabilities are Push Notifications, Time Sensitive Notifications, Communication Notifications, the App Group `group.bartoszbak.org.agent-utilities` (shared with the `NotificationService` extension), and the Location updates and Remote notifications background modes. Code shared by the app and the extension lives in `ios/Shared/`.
+The app targets iOS 26+ and uses automatic signing with team `7CAU3XFRLQ`. Its capabilities are HealthKit (in the app and the `NotificationService` extension), Push Notifications, Time Sensitive Notifications, Communication Notifications, the App Group `group.bartoszbak.org.agent-utilities` (shared with the `NotificationService` extension), and the Location updates and Remote notifications background modes. Code shared by the app and the extension lives in `ios/Shared/`.
 
 In the app, open **Settings** and:
 
 1. Turn on **Share location with agents**, then allow location access. Choose **Always** and keep **Precise Location** on.
 2. Enter the **server URL** and **access token**. The Status section shows *Connected* once the socket is up.
-3. Under **Agent Access**, allow Reminders, Contacts and Motion & Fitness (each can be switched off), and make sure notifications are allowed.
+3. Under **Agent Access**, allow Reminders, Contacts and Motion & Fitness (each can be switched off), and make sure notifications are allowed. **Health** is off until you turn it on (see [Health and Fitness](#health-and-fitness)).
 4. Optionally turn on **Update location in the background** so `get_last_known_location` stays fresh between requests. It uses significant-change monitoring, so iOS shows the location arrow while it's on. Live requests work either way through push wake-ups.
 5. With background updates on, **Location history** (on by default) also records the places you visit for `get_location_history`. **Delete Location History** removes what the server has stored.
 6. Under **Places**, add the places agents can use for triggers and location reminders (Home, Work…).
@@ -223,11 +240,30 @@ xcrun devicectl device copy from --device <udid> --domain-type appGroupDataConta
   --source Library/Logs/agent-utilities.log --destination ./agent-utilities.log
 ```
 
+### Installing without the Mac
+
+`ios/ota/publish.sh` builds the app and puts it on a web page, where Safari on the iPhone installs it over the air:
+
+```sh
+zsh ios/ota/publish.sh "What changed" "Something else that changed"
+```
+
+The build is signed like the ones Xcode installs (development, so the iPhone has to be registered with the team and Developer Mode on) and installs over them, keeping the app's data and permissions. The link stays the same; each run replaces the build and its notes. Create `ios/ota/config` first (it isn't in git):
+
+```sh
+host=my-server                       # ssh host
+folder=/srv/agent-utilities          # a folder it serves, writable by the ssh user
+site=https://example.com/app         # that folder's address; iOS requires HTTPS
+udid=00008120-…                      # the iPhone, checked against the build's profile before uploading
+```
+
+Serve `.plist` files as `text/xml` and `.ipa` files as `application/octet-stream`, both with `Cache-Control: no-cache`.
+
 ## Device protocol
 
 The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no socket, for example during a push wake, it sends the same messages to `POST /api/device/messages`.
 
-- App → server: `hello` (device info and time zone, permissions and per-feature state including `historyEnabled`, battery, push token, and `history`: `{significantChanges, visitsMonitoring, placesMonitored, leash, pending, lastEventAt, lastUploadAt, lastError}`, `places`: `[{id, name, latitude, longitude, radius}]`), `location` (optionally with `requestId`), `visit` (`{latitude, longitude, horizontalAccuracy, arrival?, departure?, name?, address?}`), `place` (`{kind: arrive|leave|inside|outside, place: {id, name}, timestamp}`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`).
+- App → server: `hello` (device info and time zone, `capabilities`: the commands this build can run, permissions and per-feature state including `historyEnabled`, battery, push token, and `history`: `{significantChanges, visitsMonitoring, placesMonitored, leash, pending, lastEventAt, lastUploadAt, lastError}`, `places`: `[{id, name, latitude, longitude, radius}]`), `location` (optionally with `requestId`), `visit` (`{latitude, longitude, horizontalAccuracy, arrival?, departure?, name?, address?}`), `place` (`{kind: arrive|leave|inside|outside, place: {id, name}, timestamp}`), `location_error`, `command_result` (`ok`, `result` or `error: {code, message}`), `request_state` (`locating` / `running` / `awaiting_user`, with `code: locked` when Health needs the iPhone unlocked).
 - Server → app: `welcome` (with any pending requests), `location_request`, `command` (`command`, `params`).
 - A Mac's `hello` can also declare `toolsets`: `[{prefix, source, version, instructions, tools: [{name, description, inputSchema, outputSchema?}]}]`. The server lists each tool as `prefix + name` with an added `device` property, adds the toolset's instructions (tool names in backticks get the prefix) to the MCP instructions, and routes calls to a device whose `capabilities` include the prefixed name. Results pass through as MCP content, images included. A hello without the field keeps the previous toolsets; an empty list removes them.
 - `POST /device/files?name=…` (device token, raw body up to 1 GB) stores a file and answers `{url, path, size, mimeType, expiresAt}`; `GET /files/<id>/<name>` serves it for 24 hours to anyone with the link (images, video, PDF and plain text inline, everything else as a download, always sandboxed). At most 4 GB are kept; the oldest go first.

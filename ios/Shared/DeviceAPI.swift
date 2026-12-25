@@ -174,6 +174,8 @@ enum RequestClaims {
     static func markDelivered(_ id: String) {
         guard var record = record(id) else { return }
         record.delivered = true
+        // Only kept in case the answer had to be sent again: it can hold health data, contacts or reminders.
+        record.message = nil
         guard let url = file(id), let data = try? JSONEncoder().encode(record) else { return }
         try? data.write(to: url, options: .atomic)
     }

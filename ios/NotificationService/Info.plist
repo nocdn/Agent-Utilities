@@ -29,6 +29,8 @@
 		<key>NSExtensionPrincipalClass</key>
 		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
 	</dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Agent Utilities lets the AI agents connected to your server read the health and fitness data you choose here. It never changes anything, and your server doesn't store it.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Agent Utilities lets the AI agents connected to your server read your step count and motion activity.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

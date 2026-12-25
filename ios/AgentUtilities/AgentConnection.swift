@@ -302,6 +302,7 @@ final class AgentConnection: NSObject, ObservableObject {
                 "timeZone": TimeZone.current.identifier,
             ],
             "battery": DeviceInfo.battery,
+            "capabilities": CommandExecutor.commands.sorted(),
             "permissions": [
                 "authorization": location.authorizationDescription,
                 "accuracy": location.accuracyDescription,
@@ -347,9 +348,9 @@ final class AgentConnection: NSObject, ObservableObject {
         }
     }
 
-    // MARK: Commands (reminders, contacts, motion, device status)
+    // MARK: Commands (reminders, contacts, motion, health, device status)
 
-    func handleCommand(id: String, command: String, params: [String: Any]) async {
+    func handleCommand(id: String, command: String, params: [String: Any], afterUnlock: Bool = false) async {
         guard inFlight.contains(id) == false, completed.contains(id) == false else { return }
         inFlight.insert(id)
         defer { inFlight.remove(id) }
@@ -368,6 +369,11 @@ final class AgentConnection: NSObject, ObservableObject {
         lastRequestAt = Date()
         await send(["type": "request_state", "requestId": id, "state": "running"])
 
+        if isActive, AppSettings.healthEnabled, HealthAccess.wasAsked == false, HealthReader.commands.contains(command) {
+            // iOS is about to show its Health sheet, which takes a while to go through.
+            await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "message": "The iPhone is asking its owner to allow Health access."])
+        }
+
         do {
             let result = try await CommandExecutor.run(command, params: params, interactive: isActive)
             let summary = CommandExecutor.summary(command, params: params, result: result)
@@ -379,8 +385,8 @@ final class AgentConnection: NSObject, ObservableObject {
             DiagnosticsLog.log("command \(id.prefix(8)) done delivered=\(delivered)")
             Notifier.clearRequestNotification(id)
             let isRead = CommandExecutor.readOnly.contains(command)
-            if CommandExecutor.leavesBatteryReceipt(command, params: params) {
-                await Notifier.postReceipt(summary, command: command, thread: CommandExecutor.batteryThread)
+            if let thread = CommandExecutor.receiptThread(command, params: params) {
+                await Notifier.postReceipt(summary, command: command, thread: thread)
             }
             if isRead {
                 // The extension may show the passive fallback push a moment later; tidy it away.
@@ -400,6 +406,18 @@ final class AgentConnection: NSObject, ObservableObject {
                 DiagnosticsLog.log("command \(id.prefix(8)) needs \(failure.feature ?? "permission")")
                 return
             }
+            if failure.code == HealthAccess.locked.code, AppSettings.notifyOnHealthRequest, afterUnlock == false {
+                RequestClaims.release(id)
+                await send(["type": "request_state", "requestId": id, "state": "awaiting_user", "code": failure.code, "message": failure.message])
+                DiagnosticsLog.log("command \(id.prefix(8)) needs unlocking")
+                await Notifier.postUnlockPrompt(requestID: id, command: command, text: CommandExecutor.prompt(command, params: params, error: failure))
+                // The owner may just unlock the phone without tapping: answer then, while iOS lets the app run.
+                if await unlocked() {
+                    inFlight.remove(id)
+                    await handleCommand(id: id, command: command, params: params, afterUnlock: true)
+                }
+                return
+            }
             let message: [String: Any] = ["type": "command_result", "requestId": id, "ok": false, "error": ["code": failure.code, "message": failure.message]]
             RequestClaims.finish(id, summary: .init(title: "Agent request failed", body: failure.message), message: message)
             completed.insert(id)
@@ -407,6 +425,16 @@ final class AgentConnection: NSObject, ObservableObject {
             DiagnosticsLog.log("command \(id.prefix(8)) failed: \(failure.code) \(failure.message)")
             Notifier.clearRequestNotification(id)
         }
+    }
+
+    /// Waits for the owner to unlock the phone, for as long as iOS allows in the background.
+    private func unlocked() async -> Bool {
+        let application = UIApplication.shared, deadline = Date().addingTimeInterval(42) // the server waits 45
+        while Date() < deadline, application.applicationState == .active || application.backgroundTimeRemaining > 6 {
+            if application.isProtectedDataAvailable { return true }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        return false
     }
 
     // MARK: Location requests

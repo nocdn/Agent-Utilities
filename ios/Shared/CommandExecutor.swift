@@ -28,27 +28,29 @@ struct CommandError: Error {
 /// `interactive` is true when the app is in the foreground and may show iOS permission prompts; otherwise
 /// a missing permission is reported as `permission_needed` so the owner can be asked to open the app.
 enum CommandExecutor {
-    static let commands: Set<String> = [
+    static let commands = Set([
         "list_reminder_lists", "list_reminders", "get_reminder", "create_reminder", "create_reminders", "update_reminder",
         "complete_reminder", "delete_reminder", "create_reminder_list", "update_reminder_list", "delete_reminder_list", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
         "get_battery_level", "search_locations",
-    ]
+    ]).union(HealthReader.commands)
 
     /// Commands that only read data. They never leave a notification behind (their fallback push is passive
     /// and removed once answered); only changes get a receipt.
-    static let readOnly: Set<String> = [
+    static let readOnly = Set([
         "list_reminder_lists", "list_reminders", "get_reminder", "search_contacts", "get_motion_activity", "get_steps", "get_device_status",
         "get_battery_level", "search_locations",
-    ]
+    ]).union(HealthReader.commands)
 
     /// Reads that include the battery: these can leave a receipt (Settings → Battery checks).
     static let batteryReads: Set<String> = ["get_battery_level", "get_device_status"]
     static let batteryThread = "battery-access"
 
-    /// Whether this read should tell the owner. The server's own checks for a battery trigger (`background`) never do:
-    /// no agent saw the level.
-    static func leavesBatteryReceipt(_ command: String, params: [String: Any]) -> Bool {
-        AppSettings.notifyOnBatteryAccess && batteryReads.contains(command) && params["background"] as? Bool != true
+    /// The notification thread of this read's receipt, if the owner wants to be told about it (Settings → Notifications).
+    /// The server's own checks for a battery trigger (`background`) never leave one: no agent saw the level.
+    static func receiptThread(_ command: String, params: [String: Any]) -> String? {
+        if AppSettings.notifyOnBatteryAccess, batteryReads.contains(command), params["background"] as? Bool != true { return batteryThread }
+        if AppSettings.notifyOnHealthAccess, HealthReader.commands.contains(command) { return HealthReader.thread }
+        return nil
     }
 
     /// Thread of the passive pushes for read-only commands.
@@ -84,6 +86,10 @@ enum CommandExecutor {
         case "get_device_status": return await DeviceStatus.current()
         case "get_battery_level": return await DeviceInfo.battery
         case "search_locations": return try await LocationSearch.search(params)
+        case _ where HealthReader.commands.contains(command):
+            let result = try await HealthReader.run(command, params: params, interactive: interactive)
+            await clearNotifications(thread: HealthReader.unlockThread)
+            return result
         default: throw CommandError(code: "unknown_command", message: "This version of the app doesn't support \(command). Update Agent Utilities.")
         }
     }
@@ -94,6 +100,7 @@ enum CommandExecutor {
             "reminders": ["enabled": AppSettings.remindersEnabled, "authorization": Reminders.authorizationDescription],
             "contacts": ["enabled": AppSettings.contactsEnabled, "authorization": Contacts.authorizationDescription],
             "motion": ["enabled": AppSettings.motionEnabled, "authorization": Motion.authorizationDescription],
+            "health": ["enabled": AppSettings.healthEnabled, "authorization": HealthAccess.authorizationDescription],
         ]
     }
 
@@ -149,6 +156,8 @@ enum CommandExecutor {
         case "search_locations":
             let query = (params["query"] as? String).map { "“\($0)”" } ?? "a place"
             return .init(title: "Maps searched", body: "An agent looked up \(query) in Apple Maps (\(result["count"] as? Int ?? 0) found).")
+        case _ where HealthReader.commands.contains(command):
+            return .init(title: "Health data read", body: "An agent read \(HealthReader.subject(command, params: params)).")
         default:
             return .init(title: "Agent request", body: "An agent ran \(command).")
         }
@@ -173,7 +182,11 @@ enum CommandExecutor {
         case "search_contacts": action = "look up\(quoted("query").isEmpty ? " a contact" : quoted("query")) in your contacts"
         case "get_motion_activity": action = "read your motion activity"
         case "get_steps": action = "read your step count"
+        case _ where HealthReader.commands.contains(command): action = "read \(HealthReader.subject(command, params: params))"
         default: action = "run a command"
+        }
+        if error.code == HealthAccess.locked.code {
+            return .init(title: "Unlock to share Health data", body: "An agent wants to \(action). Unlock your iPhone and tap here to let it.")
         }
         let feature = error.feature.map { "Tap to allow \($0) access." } ?? "Tap to continue."
         return .init(title: "Agent request", body: "An agent wants to \(action). \(feature)")
