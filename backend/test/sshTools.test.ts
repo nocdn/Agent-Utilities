@@ -87,3 +87,63 @@ test("a Mac with an older app, or no Mac, is explained", async () => {
   for (const args of [{}, { device: "MacBook" }]) expect((await call("open_ssh_session", args)).structuredContent.message).toContain("MacBook is too old");
   expect(await call("open_ssh_session", { device: "Nope" })).toMatchObject({ isError: true });
 });
+
+test("when device is omitted, a connected Mac with SSH enabled is preferred over a newer one with SSH off", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "au-ssh-multi-"));
+  const hub = new DeviceHub(dir, null as any);
+  const makeSocket = (name: string): any => ({
+    data: {},
+    close() {},
+    send(raw: string) {
+      const message = JSON.parse(raw);
+      if (message.type !== "command") return 1;
+      const result = name === "Air"
+        ? { ok: true, result: message.command === "ssh_open" ? { user: "airuser", host_key: HOST_KEY } : {} }
+        : { ok: false, error: { code: "feature_disabled", message: "SSH sessions are turned off." } };
+      queueMicrotask(() => hub.handleMessage({ type: "command_result", requestId: message.requestId, ...result }));
+      return 1;
+    },
+  });
+  hub.handleMessage(
+    { type: "hello", device: { id: "air", name: "MacBook", platform: "macOS" }, capabilities: ["ssh_open"], permissions: { features: { ssh: { enabled: true } } } },
+    makeSocket("Air"),
+  );
+  await Bun.sleep(5);
+  hub.handleMessage(
+    { type: "hello", device: { id: "pro", name: "Bartek's MacBook Pro", platform: "macOS" }, capabilities: ["ssh_open"], permissions: { features: { ssh: { enabled: false } } } },
+    makeSocket("Pro"),
+  );
+  const ssh = new SshSessions({
+    device: (id) => hub.device(id),
+    isConnected: (id) => hub.isConnected(id),
+    run: (device, command, params) => hub.runCommand(device, command, params, { timeoutMs: 2000, userResponseMs: 0 }),
+    send: (id, message) => hub.sendMessage(id, message),
+  });
+  const handler = createMcpHandler(hub, { defaultTimeoutMs: 2000, userResponseMs: 0, dataDir: dir } as Config, undefined, ssh);
+  const call = async (args = {}) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "open_ssh_session", arguments: args } });
+    const response = await handler(new Request("http://x/mcp", { method: "POST", body }), "https://u.example");
+    return ((await response.json()) as any).result;
+  };
+  // Default picks MacBook (SSH enabled) even though Pro checked in more recently.
+  expect((await call()).structuredContent).toMatchObject({ status: "ok", device: "MacBook", user: "airuser" });
+  // Explicitly naming Pro still targets Pro and returns its refusal.
+  expect(await call({ device: "Bartek's MacBook Pro" })).toMatchObject({ isError: true, structuredContent: { code: "feature_disabled" } });
+});
+
+test("setupScript probes AF_UNIX before enabling ControlMaster", async () => {
+  const { setupScript } = await import("../src/sshClient");
+  const script = setupScript({
+    base: "https://u.example/ssh/abcdefgh1234",
+    session: { id: "abcdefgh1234", deviceId: "mac", user: "sam", hostKey: HOST_KEY, expires: Date.now() + 60_000 },
+    name: "MacBook",
+  });
+  expect(script).toContain("socket.AF_UNIX");
+  expect(script).toContain("ControlMaster auto");
+  // Verify the probe snippet itself runs cleanly when AF_UNIX is allowed and omits ControlMaster when blocked.
+  const dir = mkdtempSync(join(tmpdir(), "au-mux-"));
+  const ok = Bun.spawnSync(["python3", "-c", "import os, socket, sys; p = sys.argv[1]; s = socket.socket(socket.AF_UNIX); s.bind(p); s.close(); os.unlink(p)", join(dir, "shared.probe")]);
+  expect(ok.exitCode).toBe(0);
+  const blocked = Bun.spawnSync(["python3", "-c", "import os, socket, sys; p = sys.argv[1]; s = socket.socket(socket.AF_UNIX); s.bind(p); s.close(); os.unlink(p)", join(dir, "missing", "shared.probe")]);
+  expect(blocked.exitCode).not.toBe(0);
+});

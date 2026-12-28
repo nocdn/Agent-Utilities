@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Carries an SSH connection over HTTPS. Used by ssh as its ProxyCommand; needs only Python 3.7+.
+"""Carries an SSH connection over HTTPS to the user's self-hosted Agent Utilities server. Used by ssh as its ProxyCommand;
+needs only Python 3.7+.
 
     connect.py https://<server>/ssh/<session>
 
-It opens a WebSocket to the Agent Utilities server, which passes the bytes on to the Mac's SSH server. If a proxy on the
-way doesn't allow WebSockets, it sends and fetches the bytes with ordinary HTTPS requests instead. The usual proxy and
-certificate settings (HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE) are followed. What
-passes through is SSH, encrypted from end to end. MAC_SSH_TRANSPORT=websocket or =requests picks one of the two.
+The Mac sits behind home NAT with macOS Remote Login off and dials out to the Agent Utilities server, so every client
+connects to the server over WebSocket (similar to Cloudflare Tunnel or Tailscale SSH). If a proxy on the way doesn't pass
+WebSockets, it can fall back to ordinary HTTPS requests; set MAC_SSH_TRANSPORT=websocket to use WebSockets only (or
+=requests for plain requests). The usual proxy and certificate settings (HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE,
+REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE) are followed. What passes through is SSH, encrypted from end to end.
 """
 import base64
 import http.client

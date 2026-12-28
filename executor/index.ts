@@ -21,8 +21,8 @@ const DESCRIPTION =
   "The user's own devices, through their self-hosted Agent Utilities server: their iPhone (current " +
   "location and location history, arrival/departure triggers at saved places or any place found in Apple Maps, Reminders, contacts, " +
   "notifications (optionally interactive with 2–10 choices), Apple Health and Fitness data (workouts, heart rate, sleep and about 200 more " +
-  "types, read-only and live), steps, motion, battery level, device status) and their MacBook at home (Apple " +
-  "Notes, Messages, a real Chrome browser through the browser_* tools, and temporary SSH sessions). Notifications: prefer plain notifications without " +
+  "types, read-only and live), steps, motion, battery level, device status) and their Macs (Apple " +
+  "Notes, Messages, a real Chrome browser through the browser_* tools, and temporary SSH sessions; call list_devices to see which Mac is online and which features it has enabled). Notifications: prefer plain notifications without " +
   "options by default. Only attach options (2–10 choices) to send_notification when you genuinely need a decision or confirmation " +
   "from the user (for example an approval or a choice that determines what you do next); they appear as native buttons in the iOS " +
   "notification's long-press menu (and in the app sheet). When options are attached, it waits up to wait_seconds (0–20s, default 15s; " +

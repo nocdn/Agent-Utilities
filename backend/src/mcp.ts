@@ -775,7 +775,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       name: "open_ssh_session",
       title: "Open SSH session",
       description:
-        "Opens a temporary SSH connection to the user's Mac, so you can run commands on it from your own computer (your cloud computer or sandbox's shell) with a normal ssh: shell commands, scripts, git, builds, scp and sftp. It returns a setup command to run once in your shell, then you use ssh. It works over HTTPS through your server, so it needs no open ports, and follows your environment's proxy settings. " +
+        "Opens a temporary SSH connection to the user's Mac, so you can run commands on it from your own computer (your cloud computer or sandbox's shell) with a normal ssh: shell commands, scripts, git, builds, scp and sftp. It returns a setup command to run once in your shell, then you use ssh. The Mac sits behind home NAT with macOS Remote Login off and dials out to the user's self-hosted Agent Utilities server, so every client connects via WebSocket over HTTPS (set MAC_SSH_TRANSPORT=websocket to use WebSockets only), following your environment's proxy settings. Check list_devices when more than one Mac is registered. " +
         "Commands run as the user, in their home folder, with their tools on the PATH. The Mac blocks dangerous ones for every command and script: deleting or moving the home folder, its main folders or system folders, erasing disks, firewall and other security settings, administrator commands (sudo), and anything that would keep running or give access after the session. If something is blocked (\"Blocked by Agent Utilities\", or \"Operation not permitted\" on a protected file), don't look for a way around it: tell the user. " +
         "Be careful with what isn't blocked too: it's the user's real computer. Delete only what they asked you to. The session ends by itself, and everything started in it stops then; close it with close_ssh_session when you're done.",
       inputSchema: {
@@ -788,7 +788,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
             description: `How long the session lasts. Default ${DEFAULT_SESSION_MINUTES}. Ask for about as long as the task needs.`,
           },
           session_id: { type: "string", description: "Give the id of a session you opened to make it last `minutes` from now instead of opening another." },
-          device: { type: "string", description: "The Mac's name or id. Defaults to the one that's connected." },
+          device: { type: "string", description: "The Mac's name or id (check list_devices when more than one Mac is registered). Defaults to a connected Mac with SSH enabled." },
         },
         additionalProperties: false,
       },
@@ -1111,7 +1111,12 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     if (args.session_id !== undefined && !existing) {
       return jsonResult({ status: "error", code: "not_found", message: "That session has ended. Call open_ssh_session without session_id for a new one." }, true);
     }
-    const device = existing ? hub.device(existing.deviceId) : hub.find(args.device, SSH_CAPABILITY);
+    const device = existing
+      ? hub.device(existing.deviceId)
+      : args.device === undefined
+        ? (hub.list().find((d) => hub.supports(d, SSH_CAPABILITY) && hub.isConnected(d.id) && d.permissions.features?.ssh?.enabled === true) ??
+          hub.find(undefined, SSH_CAPABILITY))
+        : hub.find(args.device, SSH_CAPABILITY);
     if (!device) {
       const mac = args.device === undefined ? hub.list().find((d) => d.platform === "macOS") : hub.find(args.device);
       if (mac?.platform !== "macOS") return noDevice(hub, args.device, SSH_CAPABILITY);

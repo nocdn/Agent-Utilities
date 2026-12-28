@@ -7,11 +7,16 @@ description: "Run commands on the user's Mac from your own computer with a tempo
 
 `open_ssh_session` gives you a temporary, ordinary `ssh` connection to the user's Mac. Use it when the task needs the Mac itself: its files, its apps' command-line tools, a project checked out there, a build that has to run on macOS. For Notes, Messages, Chrome and the iPhone, the dedicated tools are better.
 
+## Choosing a Mac & how the connection works
+
+- The user may have more than one Mac registered (for example a MacBook Air and a MacBook Pro). Call `list_devices` to see each Mac's name, whether it's online, and whether `features.ssh.enabled` is true, then pass `device` to `open_ssh_session` when picking a specific Mac (omitting `device` picks a connected Mac with SSH enabled).
+- The user's Macs sit behind home NAT with macOS Remote Login off, so there is no exposed port 22. Instead, Agent Utilities on the Mac dials out to the user's self-hosted server and starts a temporary per-session `sshd -i` inside a macOS sandbox (`ssh-guard`). Every client connects to that server over WebSocket via `connect.py` (the same reverse-tunnel model as Cloudflare Tunnel or Tailscale SSH). Pass `MAC_SSH_TRANSPORT=websocket` if you want standard WebSocket only with no HTTP-request polling fallback.
+
 ## Setting up
 
-1. Call `open_ssh_session` with `minutes` about as long as the task needs (default 60, at most 480).
-2. In your own computer's shell, run the `setup` command it returns, once. It needs `ssh`, `ssh-keygen`, `curl` and `python3`. It makes a key pair under `~/.mac-ssh/`, sends only the public half, and checks the connection. It goes out over HTTPS, so it works through the usual proxies.
-3. Run commands with the `run` command: `ssh -F ~/.mac-ssh/<id>/config mac '<command>'`. Each call is quick: they share one connection.
+1. Call `open_ssh_session` with `minutes` about as long as the task needs (default 60, at most 480) and `device` if targeting a specific Mac.
+2. In your own computer's shell, run the `setup` command it returns, once (read it first if you like). It needs `ssh`, `ssh-keygen`, `curl` and `python3`. It makes a key pair under `~/.mac-ssh/`, sends only the public half, probes whether Unix domain sockets work for `ControlMaster`, and checks the connection.
+3. Run commands with the `run` command: `ssh -F ~/.mac-ssh/<id>/config mac '<command>'`. Where Unix domain sockets are available, calls share one connection.
 
 ## Working
 
