@@ -147,3 +147,55 @@ test("setupScript probes AF_UNIX before enabling ControlMaster", async () => {
   const blocked = Bun.spawnSync(["python3", "-c", "import os, socket, sys; p = sys.argv[1]; s = socket.socket(socket.AF_UNIX); s.bind(p); s.close(); os.unlink(p)", join(dir, "missing", "shared.probe")]);
   expect(blocked.exitCode).not.toBe(0);
 });
+
+test("DEFAULT_MAC prefers MacBook Air when both Macs are online and SSH-enabled, including for ambiguous 'MacBook'", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "au-ssh-default-"));
+  const hub = new DeviceHub(dir, null as any, null, null, null, null, "MacBook Air");
+  const makeSocket = (user: string): any => ({
+    data: {},
+    close() {},
+    send(raw: string) {
+      const message = JSON.parse(raw);
+      if (message.type !== "command") return 1;
+      const result = { ok: true, result: message.command === "ssh_open" ? { user, host_key: HOST_KEY } : {} };
+      queueMicrotask(() => hub.handleMessage({ type: "command_result", requestId: message.requestId, ...result }));
+      return 1;
+    },
+  });
+  const airSocket = makeSocket("airuser");
+  const proSocket = makeSocket("prouser");
+  hub.handleMessage(
+    { type: "hello", device: { id: "air", name: "MacBook Air", platform: "macOS" }, capabilities: ["list_notes", "ssh_open"], permissions: { features: { ssh: { enabled: true } } } },
+    airSocket,
+  );
+  await Bun.sleep(5);
+  hub.handleMessage(
+    { type: "hello", device: { id: "pro", name: "MacBook Pro", platform: "macOS" }, capabilities: ["list_notes", "ssh_open"], permissions: { features: { ssh: { enabled: true } } } },
+    proSocket,
+  );
+  const ssh = new SshSessions({
+    device: (id) => hub.device(id),
+    isConnected: (id) => hub.isConnected(id),
+    run: (device, command, params) => hub.runCommand(device, command, params, { timeoutMs: 2000, userResponseMs: 0 }),
+    send: (id, message) => hub.sendMessage(id, message),
+  });
+  const handler = createMcpHandler(hub, { defaultTimeoutMs: 2000, userResponseMs: 0, dataDir: dir } as Config, undefined, ssh);
+  const call = async (args = {}) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "open_ssh_session", arguments: args } });
+    const response = await handler(new Request("http://x/mcp", { method: "POST", body }), "https://u.example");
+    return ((await response.json()) as any).result.structuredContent;
+  };
+  // Omitted device picks MacBook Air even though MacBook Pro checked in more recently.
+  expect(await call()).toMatchObject({ status: "ok", device: "MacBook Air", user: "airuser" });
+  // Ambiguous "MacBook" prefers MacBook Air too.
+  expect(await call({ device: "MacBook" })).toMatchObject({ status: "ok", device: "MacBook Air", user: "airuser" });
+  // General Mac tools default to MacBook Air as well.
+  expect(hub.find(undefined, "list_notes")?.name).toBe("MacBook Air");
+  expect(hub.find("MacBook", "list_notes")?.name).toBe("MacBook Air");
+  // Explicit "MacBook Pro" or "pro" targets MacBook Pro.
+  expect(await call({ device: "MacBook Pro" })).toMatchObject({ status: "ok", device: "MacBook Pro", user: "prouser" });
+  expect(await call({ device: "pro" })).toMatchObject({ status: "ok", device: "MacBook Pro", user: "prouser" });
+  // If MacBook Air disconnects, omitting device falls back to MacBook Pro.
+  hub.detachSocket(airSocket);
+  expect(await call()).toMatchObject({ status: "ok", device: "MacBook Pro", user: "prouser" });
+});

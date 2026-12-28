@@ -27,6 +27,8 @@ export interface Config {
   userResponseMs: number;
   /** Days of location history to keep; 0 keeps everything. */
   historyRetentionDays: number;
+  /** Optional preferred Mac name or id when multiple Macs are online and `device` is omitted or ambiguous. */
+  defaultMac?: string;
   /** Where fired place triggers go (the Executor app's webhook), and the event name agents subscribe to. */
   events: EventsConfig;
 }
@@ -80,6 +82,7 @@ export function loadConfig(): Config {
     defaultTimeoutMs: Math.min(Math.max(timeoutSeconds, 5), 120) * 1000,
     userResponseMs: Math.min(Math.max(Number(env("USER_RESPONSE_SECONDS") ?? 30), 10), 110) * 1000,
     historyRetentionDays: Math.max(Math.round(Number(env("LOCATION_HISTORY_DAYS") ?? 365)) || 0, 0),
+    defaultMac: env("DEFAULT_MAC"),
     events: {
       webhookUrl: env("EVENTS_WEBHOOK_URL"),
       webhookSecret: env("EVENTS_WEBHOOK_SECRET"),

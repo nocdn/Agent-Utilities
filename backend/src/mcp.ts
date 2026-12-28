@@ -1111,11 +1111,13 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
     if (args.session_id !== undefined && !existing) {
       return jsonResult({ status: "error", code: "not_found", message: "That session has ended. Call open_ssh_session without session_id for a new one." }, true);
     }
+    const sshEnabled = hub
+      .list()
+      .filter((d) => hub.supports(d, SSH_CAPABILITY) && hub.isConnected(d.id) && d.permissions.features?.ssh?.enabled === true);
     const device = existing
       ? hub.device(existing.deviceId)
       : args.device === undefined
-        ? (hub.list().find((d) => hub.supports(d, SSH_CAPABILITY) && hub.isConnected(d.id) && d.permissions.features?.ssh?.enabled === true) ??
-          hub.find(undefined, SSH_CAPABILITY))
+        ? (sshEnabled.find((d) => hub.isPreferredMac(d)) ?? sshEnabled[0] ?? hub.find(undefined, SSH_CAPABILITY))
         : hub.find(args.device, SSH_CAPABILITY);
     if (!device) {
       const mac = args.device === undefined ? hub.list().find((d) => d.platform === "macOS") : hub.find(args.device);

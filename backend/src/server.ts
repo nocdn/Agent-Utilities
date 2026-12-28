@@ -29,7 +29,7 @@ const prune = () => {
 };
 prune();
 setInterval(prune, 6 * 3600_000);
-const hub = new DeviceHub(config.dataDir, apns, history, triggers, prompts, batteryTriggers);
+const hub = new DeviceHub(config.dataDir, apns, history, triggers, prompts, batteryTriggers, config.defaultMac);
 prompts.attach({
   device: (id) => {
     const device = hub.device(id);

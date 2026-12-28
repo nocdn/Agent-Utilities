@@ -1,6 +1,6 @@
 ---
 name: browser-fallback
-description: "When a website blocks your own built-in browser, finish the task with Agent Utilities' browser_* tools, which drive a real Chrome on the user's MacBook at their home."
+description: "When a website blocks your own built-in browser, finish the task with Agent Utilities' browser_* tools, which drive a real Chrome on the user's MacBook Air at their home."
 ---
 
 # Browser fallback: the user's Chrome at home
@@ -11,7 +11,7 @@ Use your own built-in browser for web tasks first. Switch to Agent Utilities' `b
 - "Access denied", HTTP 403 or 429, a rate limit or a region block
 - a page that only works for a real, signed-in person
 
-The `browser_*` tools drive a real Google Chrome on the user's MacBook in their home, on a home internet connection with a normal browser, so sites treat it like the user browsing.
+The `browser_*` tools drive a real Google Chrome on the user's MacBook Air in their home, on a home internet connection with a normal browser, so sites treat it like the user browsing.
 
 ## How
 

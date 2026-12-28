@@ -223,6 +223,7 @@ export class DeviceHub {
     readonly triggers: PlaceTriggers | null = null,
     readonly prompts: NotificationPrompts | null = null,
     readonly batteryTriggers: BatteryTriggers | null = null,
+    private readonly defaultMac?: string,
   ) {
     this.statePath = join(dataDir, "state.json");
     this.load();
@@ -286,16 +287,29 @@ export class DeviceHub {
     return SERVER_TOOLS.includes(capability) || LEGACY_IPHONE_CAPABILITIES.has(capability) || Boolean(device.capabilities?.includes(capability));
   }
 
-  /** The device to run a tool on: the one named, or the most recently active one that supports the tool. */
+  /** True when this device is the configured default Mac (DEFAULT_MAC). */
+  isPreferredMac(device: DeviceRecord): boolean {
+    if (!this.defaultMac || device.platform !== "macOS") return false;
+    const target = this.defaultMac.toLowerCase();
+    return device.id.toLowerCase() === target || device.name.toLowerCase() === target;
+  }
+
+  /** The device to run a tool on: the one named, or the default/most recently active one that supports the tool. */
   find(query?: string, capability?: string): DeviceRecord | undefined {
     const devices = this.list().filter((d) => !capability || this.supports(d, capability));
-    if (!query) return devices.find((d) => this.isConnected(d.id)) ?? devices[0];
+    const pick = (list: DeviceRecord[]) =>
+      list.find((d) => this.isConnected(d.id) && this.isPreferredMac(d)) ??
+      list.find((d) => this.isConnected(d.id)) ??
+      list.find((d) => this.isPreferredMac(d)) ??
+      list[0];
+    if (!query) return pick(devices);
     const needle = query.toLowerCase();
-    return (
-      devices.find((d) => d.id.toLowerCase() === needle) ??
-      devices.find((d) => d.name.toLowerCase() === needle) ??
-      devices.find((d) => d.name.toLowerCase().includes(needle))
-    );
+    const exactId = devices.filter((d) => d.id.toLowerCase() === needle);
+    if (exactId.length) return pick(exactId);
+    const exactName = devices.filter((d) => d.name.toLowerCase() === needle);
+    if (exactName.length) return pick(exactName);
+    const partial = devices.filter((d) => d.name.toLowerCase().includes(needle));
+    return partial.length ? pick(partial) : undefined;
   }
 
   /** Sends a connected device a message without waiting for an answer. */

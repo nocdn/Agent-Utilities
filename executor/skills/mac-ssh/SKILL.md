@@ -9,7 +9,7 @@ description: "Run commands on the user's Mac from your own computer with a tempo
 
 ## Choosing a Mac & how the connection works
 
-- The user may have more than one Mac registered (for example a MacBook Air and a MacBook Pro). Call `list_devices` to see each Mac's name, whether it's online, and whether `features.ssh.enabled` is true, then pass `device` to `open_ssh_session` when picking a specific Mac (omitting `device` picks a connected Mac with SSH enabled).
+- Two Macs are registered: **MacBook Air** (the user's always-on home Mac, which also runs Chrome) and **MacBook Pro** (the user's main laptop). **Default to `device: "MacBook Air"` whenever the user refers to "my Mac", "my MacBook", or doesn't specify which Mac**; use `device: "MacBook Pro"` only when they specifically ask for the MacBook Pro / Pro. Call `list_devices` to confirm which Mac is online and has `features.ssh.enabled`.
 - The user's Macs sit behind home NAT with macOS Remote Login off, so there is no exposed port 22. Instead, Agent Utilities on the Mac dials out to the user's self-hosted server and starts a temporary per-session `sshd -i` inside a macOS sandbox (`ssh-guard`). Every client connects to that server over WebSocket via `connect.py` (the same reverse-tunnel model as Cloudflare Tunnel or Tailscale SSH). Pass `MAC_SSH_TRANSPORT=websocket` if you want standard WebSocket only with no HTTP-request polling fallback.
 
 ## Setting up
