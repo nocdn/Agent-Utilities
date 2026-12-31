@@ -10,10 +10,34 @@ final class AppInstaller: ObservableObject {
     enum Progress: Equatable {
         /// Tapped, and iOS's prompt isn't up yet.
         case opening
-        case failed(String)
+        case failed(String, canRetry: Bool = false)
     }
 
     @Published private(set) var progress: [String: Progress] = [:]
+
+    /// For a tapped notification, which has no row to show a failure in: an alert says it instead.
+    func installFromNotification(_ id: String) async {
+        await install(id)
+        guard case .failed(let reason, let canRetry) = progress[id] else { return }
+        progress[id] = nil
+
+        let alert = UIAlertController(title: "Can't Install This App", message: reason, preferredStyle: .alert)
+        if canRetry {
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+            let retry = UIAlertAction(title: "Try Again", style: .default) { _ in Task { await self.installFromNotification(id) } }
+            alert.addAction(retry)
+            alert.preferredAction = retry
+        } else {
+            alert.addAction(UIAlertAction(title: "OK", style: .default))
+        }
+        // A tapped notification can get here before the app has anything on screen to show it over.
+        _ = await wait(upTo: 10, until: { UIApplication.shared.applicationState == .active && Self.frontmost != nil })
+        guard let frontmost = Self.frontmost else {
+            DiagnosticsLog.log("install \(id.prefix(6)) nowhere to show the failure")
+            return
+        }
+        frontmost.present(alert, animated: true)
+    }
 
     func install(_ id: String) async {
         guard progress[id] != .opening else { return }
@@ -39,7 +63,7 @@ final class AppInstaller: ObservableObject {
         guard await wait(upTo: 10, until: { UIApplication.shared.applicationState == .active }),
               await UIApplication.shared.open(prompt) else {
             DiagnosticsLog.log("install \(id.prefix(6)) prompt didn't open")
-            progress[id] = .failed("iOS couldn't open the install prompt. Try again.")
+            progress[id] = .failed("iOS couldn't open the install prompt. Try again.", canRetry: true)
             return
         }
 
@@ -70,6 +94,14 @@ final class AppInstaller: ObservableObject {
         return URL(string: "itms-services://?action=download-manifest&url=\(manifest)")
     }
 
+    /// What's on top, such as Settings, as only that can show an alert.
+    private static var frontmost: UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        var top = scenes.compactMap(\.keyWindow).first?.rootViewController
+        while let next = top?.presentedViewController, next.isBeingDismissed == false { top = next }
+        return top
+    }
+
     private func wait(upTo seconds: Double, until condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         while condition() == false {
@@ -77,40 +109,6 @@ final class AppInstaller: ObservableObject {
             try? await Task.sleep(for: .milliseconds(100))
         }
         return true
-    }
-}
-
-/// Why a build from a notification couldn't be offered, and a button to try again. Its sheet closes once iOS asks.
-struct InstallFailure: View {
-    let id: String
-    @ObservedObject private var installer = AppInstaller.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if case .failed(let reason) = installer.progress[id] {
-                Text(reason)
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-            }
-            Button {
-                Task {
-                    await installer.install(id)
-                    if installer.progress[id] == nil, AgentMessageCenter.shared.message?.buildID == id { AgentMessageCenter.shared.message = nil }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if installer.progress[id] == .opening { ProgressView().controlSize(.small) }
-                    Text("Try Again")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .disabled(installer.progress[id] == .opening)
-        }
     }
 }
 
@@ -166,7 +164,7 @@ struct AppBuildsView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(4)
                 }
-                if case .failed(let reason) = installer.progress[build.id] {
+                if case .failed(let reason, _) = installer.progress[build.id] {
                     Text(reason)
                         .font(.caption)
                         .foregroundStyle(.orange)
