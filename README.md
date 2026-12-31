@@ -88,7 +88,7 @@ iOS always asks: only a supervised iPhone installs without a tap. The build has 
 
 The server follows an install by what iOS asks it for: the manifest (`opened`: the prompt is up), then the app itself (`installing`: the owner tapped Install). It can't see whether iOS finished, except for Agent Utilities itself, which reports its version. When Agent Utilities updates itself it goes to the Home Screen after the prompt, since iOS doesn't replace an app that's on screen.
 
-The newest 5 builds of each app are kept (10 GB in all), until their provisioning profile expires. **Settings → App Builds** lists them, to install one that was missed or an earlier one; swipe to delete. A build's id is 128 random bits and the only credential for its files, as iOS's installer can't send a token; `/builds/<id>` is also a page with an Install button, which phones with an older Agent Utilities get as a link.
+The newest 5 builds of each app are kept (10 GB in all), until their provisioning profile expires. **Settings → App Builds** lists them, to install one that was missed or an earlier one: tap it for iOS's install prompt, or swipe to delete. A build's id is 128 random bits and the only credential for its files, as iOS's installer can't send a token; `/builds/<id>` is also a page with an Install button, which phones with an older Agent Utilities get as a link.
 
 ## Location history
 

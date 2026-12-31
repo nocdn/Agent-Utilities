@@ -8,22 +8,20 @@ final class AppInstaller: ObservableObject {
     static let shared = AppInstaller()
 
     enum Progress: Equatable {
-        /// Checking the build, or iOS is asking.
-        case asking
-        /// The owner tapped Install and iOS is downloading the app.
-        case installing
+        /// Tapped, and iOS's prompt isn't up yet.
+        case opening
         case failed(String)
     }
 
     @Published private(set) var progress: [String: Progress] = [:]
 
     func install(_ id: String) async {
-        guard progress[id] != .asking else { return }
+        guard progress[id] != .opening else { return }
         guard let prompt = Self.promptURL(for: id) else {
             progress[id] = .failed("Apps can only be installed from a server with an https:// address. Check Settings → Server.")
             return
         }
-        progress[id] = .asking
+        progress[id] = .opening
         DiagnosticsLog.log("install \(id.prefix(6)) opening")
 
         // For a build that's gone, iOS would only say it can't connect. If the server can't be asked, iOS can still try.
@@ -47,34 +45,20 @@ final class AppInstaller: ObservableObject {
 
         DiagnosticsLog.log("install \(id.prefix(6)) prompt requested")
 
-        // iOS asks in an alert over the app, which is inactive until the owner answers.
-        guard await wait(upTo: 20, until: { UIApplication.shared.applicationState != .active }) else {
-            DiagnosticsLog.log("install \(id.prefix(6)) no prompt appeared")
-            progress[id] = nil
-            return
-        }
-        guard await wait(upTo: 600, until: { UIApplication.shared.applicationState == .active }) else {
-            progress[id] = nil
-            return
-        }
-        if build?.bundleId == Bundle.main.bundleIdentifier {
-            // iOS doesn't replace an app while it's on screen, so step aside for its own updates.
-            DiagnosticsLog.log("install \(id.prefix(6)) updating this app, leaving the screen")
-            progress[id] = nil
-            UIControl().sendAction(#selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
-            return
-        }
-        // iOS doesn't say which button was tapped, but the server sees the download begin, usually within a second. After
-        // Cancel the button is ready again once this gives up, so don't wait long.
-        for _ in 0..<5 {
-            if let state = try? await DeviceAPI.builds(timeout: 4).first(where: { $0.id == id })?.state, state == "installing" {
-                DiagnosticsLog.log("install \(id.prefix(6)) downloading")
-                progress[id] = .installing
-                return
-            }
-            try? await Task.sleep(for: .seconds(1))
-        }
+        // iOS asks in an alert over the app, which is inactive until the owner answers. The rest is up to iOS: it doesn't
+        // say which button was tapped, and shows the download on the Home Screen.
+        let asked = await wait(upTo: 20, until: { UIApplication.shared.applicationState != .active })
         progress[id] = nil
+        guard asked else {
+            DiagnosticsLog.log("install \(id.prefix(6)) no prompt appeared")
+            return
+        }
+
+        // iOS doesn't replace an app while it's on screen, so step aside for its own updates.
+        guard build?.bundleId == Bundle.main.bundleIdentifier,
+              await wait(upTo: 600, until: { UIApplication.shared.applicationState == .active }) else { return }
+        DiagnosticsLog.log("install \(id.prefix(6)) updating this app, leaving the screen")
+        UIControl().sendAction(#selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
     }
 
     /// The link that makes iOS offer an app, for a build on the configured server.
@@ -96,59 +80,52 @@ final class AppInstaller: ObservableObject {
     }
 }
 
-/// The install button and what became of it, in a build's sheet and in the App Builds list.
-struct InstallStatus: View {
+/// Why a build from a notification couldn't be offered, and a button to try again. Its sheet closes once iOS asks.
+struct InstallFailure: View {
     let id: String
     @ObservedObject private var installer = AppInstaller.shared
 
     var body: some View {
-        switch installer.progress[id] {
-        case .installing:
-            Label("Installing. You'll find it on your Home Screen.", systemImage: "checkmark.circle.fill")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-        case .failed(let message):
-            VStack(alignment: .leading, spacing: 12) {
-                Text(message)
+        VStack(alignment: .leading, spacing: 12) {
+            if case .failed(let reason) = installer.progress[id] {
+                Text(reason)
                     .font(.callout)
                     .foregroundStyle(.orange)
-                button("Try Again")
             }
-        case .asking, nil:
-            button("Install")
-        }
-    }
-
-    private func button(_ title: String) -> some View {
-        Button {
-            Task { await installer.install(id) }
-        } label: {
-            HStack(spacing: 6) {
-                if installer.progress[id] == .asking { ProgressView().controlSize(.small) }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
+            Button {
+                Task {
+                    await installer.install(id)
+                    if installer.progress[id] == nil, AgentMessageCenter.shared.message?.buildID == id { AgentMessageCenter.shared.message = nil }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if installer.progress[id] == .opening { ProgressView().controlSize(.small) }
+                    Text("Try Again")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .disabled(installer.progress[id] == .opening)
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .disabled(installer.progress[id] == .asking)
     }
 }
 
-/// Settings → App Builds: the builds agents sent, to install one that was missed or go back to an earlier one.
+/// Settings → App Builds: the builds agents sent, to install one that was missed or go back to an earlier one. Tapping
+/// one brings up iOS's prompt and nothing of ours.
 struct AppBuildsView: View {
     @State private var builds: [AppBuild]?
     @State private var failed = false
-    @State private var selected: AppBuild?
+    @ObservedObject private var installer = AppInstaller.shared
 
     var body: some View {
         List {
             ForEach(builds ?? []) { build in
                 Button {
-                    selected = build
+                    Task { await installer.install(build.id) }
                 } label: {
                     row(build)
                 }
@@ -170,16 +147,16 @@ struct AppBuildsView: View {
         .refreshable { await load() }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Task { await load() } }
-        .sheet(item: $selected) { build in
-            AgentMessageView(message: AgentMessage(id: build.id, title: "\(build.name) \(build.versionLabel)", body: build.notes ?? "", date: build.sentAt, buildID: build.id))
-        }
     }
 
     private func row(_ build: AppBuild) -> some View {
         HStack(spacing: 12) {
             AppIcon(build: build)
             VStack(alignment: .leading, spacing: 2) {
-                Text(build.name)
+                HStack(spacing: 6) {
+                    Text(build.name)
+                    if installer.progress[build.id] == .opening { ProgressView().controlSize(.mini) }
+                }
                 Text("\(build.versionLabel) · \(build.sentAt.formatted(.relative(presentation: .named)))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -187,7 +164,12 @@ struct AppBuildsView: View {
                     Text(notes)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(4)
+                }
+                if case .failed(let reason) = installer.progress[build.id] {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
             }
             Spacer(minLength: 0)

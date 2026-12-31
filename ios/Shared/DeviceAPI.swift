@@ -11,8 +11,6 @@ struct AppBuild: Decodable, Identifiable, Equatable {
     let notes: String?
     let sentAt: Date
     let hasIcon: Bool?
-    /// waiting_for_user | opened | installing | interrupted
-    let state: String
 
     var versionLabel: String { version == build ? version : "\(version) (\(build))" }
 }

@@ -10,7 +10,7 @@ struct AgentMessage: Identifiable {
     let url: URL?
     let date: Date
     let prompt: NotificationPromptPayload?
-    /// The app build this message is about, with a button to install it.
+    /// The app build this message is about. It's only shown when iOS couldn't offer the build.
     let buildID: String?
 
     init(
@@ -20,8 +20,7 @@ struct AgentMessage: Identifiable {
         body: String,
         url: URL? = nil,
         date: Date = Date(),
-        prompt: NotificationPromptPayload? = nil,
-        buildID: String? = nil
+        prompt: NotificationPromptPayload? = nil
     ) {
         self.id = id
         self.title = title
@@ -30,7 +29,7 @@ struct AgentMessage: Identifiable {
         self.url = url
         self.date = date
         self.prompt = prompt
-        self.buildID = buildID
+        buildID = nil
     }
 
     init?(_ notification: UNNotification) {
@@ -92,7 +91,7 @@ struct AgentMessageView: View {
                         .padding(.top, 10)
                 }
                 if let buildID = message.buildID {
-                    InstallStatus(id: buildID)
+                    InstallFailure(id: buildID)
                         .padding(.top, 10)
                 }
             }
