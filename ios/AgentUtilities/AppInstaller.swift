@@ -64,8 +64,9 @@ final class AppInstaller: ObservableObject {
             UIControl().sendAction(#selector(URLSessionTask.suspend), to: UIApplication.shared, for: nil)
             return
         }
-        // iOS doesn't say which button was tapped, but the server sees the download begin.
-        for _ in 0..<10 {
+        // iOS doesn't say which button was tapped, but the server sees the download begin, usually within a second. After
+        // Cancel the button is ready again once this gives up, so don't wait long.
+        for _ in 0..<5 {
             if let state = try? await DeviceAPI.builds(timeout: 4).first(where: { $0.id == id })?.state, state == "installing" {
                 DiagnosticsLog.log("install \(id.prefix(6)) downloading")
                 progress[id] = .installing

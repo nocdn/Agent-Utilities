@@ -213,14 +213,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
     }
 
-    /// Shows a build's sheet with iOS's install prompt over it. False if the notification isn't about a build.
+    /// Opens iOS's install prompt for a build, and nothing else of ours unless that fails: the sheet then says why.
+    /// False if the notification isn't about a build.
     @MainActor
     @discardableResult
     private func openInstall(_ notification: UNNotification) -> Bool {
         guard notification.request.content.userInfo["kind"] as? String == "app_install",
               let message = AgentMessage(notification), let id = message.buildID else { return false }
-        AgentMessageCenter.shared.message = message
-        Task { await AppInstaller.shared.install(id) }
+        Task {
+            await AppInstaller.shared.install(id)
+            if case .failed = AppInstaller.shared.progress[id] { AgentMessageCenter.shared.message = message }
+        }
         return true
     }
 }

@@ -82,7 +82,7 @@ None of these features use location services, so none of them can turn on the lo
 
 1. The agent calls `install_app` and runs the `send_command`. The script checks the app's signature, zips it and uploads it to `/builds/<id>`.
 2. The server reads the build (`backend/src/ipa.ts`) and refuses one iOS wouldn't install, saying why: a simulator, unsigned or App Store build, an expired profile, a profile (the app's or an extension's) without the iPhone in it (`IPHONE_UDIDS`), or a newer minimum iOS than the phone has. The same command can be run again after a fix.
-3. The phone shows *"Rise is ready to install"* with the notes. Tapping it opens the app, which opens iOS's install prompt; the owner taps **Install**. If the app is already open, the prompt comes up by itself. A newer build of the same app replaces the older notification.
+3. The phone shows *"Rise is ready to install"* with the notes. Tapping it opens the app, which opens iOS's install prompt and nothing else of its own; the owner taps **Install**. If the app is already open, the prompt comes up by itself. A newer build of the same app replaces the older notification.
 
 iOS always asks: only a supervised iPhone installs without a tap. The build has to be signed for the iPhone (development or ad hoc), and development builds need Developer Mode on.
 
