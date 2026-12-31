@@ -1,3 +1,5 @@
+import type { AppBuilds } from "./builds";
+import { buildInstructions, buildTools } from "./buildTools";
 import { mediaTools } from "./media/tools";
 import type { MediaJobs } from "./media/jobs";
 import type { DeviceHub, DeviceRecord, LocationFix, LocationOutcome } from "./devices";
@@ -492,7 +494,7 @@ function commandTools(hub: DeviceHub, config: Config, deviceProperty: Record<str
   ];
 }
 
-export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJobs, ssh?: SshSessions) {
+export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJobs, ssh?: SshSessions, builds?: AppBuilds) {
   const deviceProperty = {
     type: "string",
     description: "Device name or id. Defaults to a device that supports this tool, preferring a connected device.",
@@ -931,6 +933,16 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
       async run(args, origin) {
         const result = await run(args, origin);
         return jsonResult(result, result.status === "error" || result.status === "failed");
+      },
+    })));
+  }
+
+  if (builds) {
+    tools.push(...buildTools(hub, builds, deviceProperty).map(({ run, ...definition }): Tool => ({
+      ...definition,
+      async run(args, origin) {
+        const result = await run(args ?? {}, origin);
+        return jsonResult(result, result.status === "error");
       },
     })));
   }
@@ -1752,6 +1764,7 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
   /** The server instructions, plus each declared toolset's own notes with its tool names prefixed. */
   function instructions(): string {
     const sections = [INSTRUCTIONS];
+    if (builds) sections.push(buildInstructions);
     if (media) sections.push("For media, call download_media with a source URL and desired tracks and format. If it is still running, use get_media_download with the job_id. Give the user the final download_url or use it in their requested workflow.");
     const seen = new Set<string>();
     for (const { device, toolset } of hub.toolsets()) {
@@ -1816,10 +1829,10 @@ export function createMcpHandler(hub: DeviceHub, config: Config, media?: MediaJo
         try {
           const args = message.params?.arguments ?? {};
           // Browser, media and notification calls (and the note of a battery trigger, often a message to send) can carry
-          // sensitive text or files, what's asked about someone's health is private too, and an SSH session's id is its
-          // key: log which arguments came, not their values.
+          // sensitive text or files, what's asked about someone's health is private too, and the id of an SSH
+          // session or an app install is its key: log which arguments came, not their values.
           const shown =
-            tool.name.startsWith("browser_") || healthCommandNames.has(tool.name) || ["download_media", "send_notification", "create_battery_trigger", "open_ssh_session", "close_ssh_session"].includes(tool.name)
+            tool.name.startsWith("browser_") || healthCommandNames.has(tool.name) || ["download_media", "send_notification", "create_battery_trigger", "open_ssh_session", "close_ssh_session", "get_app_install"].includes(tool.name)
               ? Object.keys(args).join(",")
               : JSON.stringify(args);
           console.log(new Date().toISOString(), "[mcp]", `tools/call ${tool.name}`, shown);

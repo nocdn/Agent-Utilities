@@ -5,6 +5,8 @@ import { MediaJobs } from "./media/jobs";
 import { timingSafeEqual } from "node:crypto";
 import { Apns } from "./apns";
 import { batteryPercent, BatteryTriggers } from "./batteryTriggers";
+import { AppBuilds, BuildError, sendScript } from "./builds";
+import { describeBuild, notifyBuild } from "./buildTools";
 import { loadConfig } from "./config";
 import { DeviceHub, type DeviceSocketData } from "./devices";
 import { FileShelf } from "./files";
@@ -70,9 +72,13 @@ const ssh = new SshSessions({
   send: (id, message) => hub.sendMessage(id, message),
 });
 hub.onHello = (device, message) => ssh.sync(device.id, message.ssh);
-const handleMcp = createMcpHandler(hub, config, media, ssh);
+const builds = new AppBuilds(config.dataDir, config.iphoneUdids);
+const handleMcp = createMcpHandler(hub, config, media, ssh, builds);
 const shelf = new FileShelf(config.dataDir);
-setInterval(() => shelf.sweep(), 3600_000);
+setInterval(() => {
+  shelf.sweep();
+  builds.sweep();
+}, 3600_000);
 /** Largest file a device can hand over as a download link (a long browser recording). */
 const MAX_FILE_BYTES = 1024 ** 3;
 
@@ -93,6 +99,30 @@ function publicOrigin(req: Request, url: URL): string {
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? url.host;
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? url.protocol.replace(":", "");
   return `${proto}://${host}`;
+}
+
+/** /builds/<id>: an agent sends a build here; the phone fetches the install page, manifest, app and icon. */
+async function handleBuild(req: Request, url: URL, server: Server<unknown>): Promise<Response> {
+  const [, , id = "", name = ""] = url.pathname.split("/");
+  const origin = publicOrigin(req, url);
+  if (req.method === "GET" || req.method === "HEAD") {
+    if (name === "send") return new Response(sendScript(`${origin}/builds/${builds.get(id)?.id ?? "expired"}`), { headers: { "Content-Type": "text/x-shellscript" } });
+    // Downloads can take a while on mobile data.
+    server.timeout(req, 0);
+    return builds.serve(id, name, req, origin);
+  }
+  if ((req.method !== "PUT" && req.method !== "POST") || name) return new Response("Method Not Allowed", { status: 405 });
+  server.timeout(req, 0);
+  try {
+    const reserved = builds.get(id);
+    const build = await builds.receive(id, req.body, MAX_FILE_BYTES, reserved && hub.device(reserved.deviceId)?.systemVersion);
+    const device = hub.device(build.deviceId);
+    if (device) await notifyBuild(hub, builds, device, build, origin);
+    return Response.json(describeBuild(hub, builds, build, origin));
+  } catch (error) {
+    if (error instanceof BuildError) return Response.json({ status: "error", code: error.code, message: error.message }, { status: error.status });
+    return Response.json({ status: "error", code: "upload_failed", message: (error as Error).message }, { status: 400 });
+  }
 }
 
 const unauthorized = () =>
@@ -134,6 +164,9 @@ const server = Bun.serve<DeviceSocketData & SshSocketData & { proxyDevice?: stri
       server.timeout(req, 0);
       return media.serve(url.pathname.split("/")[2] ?? "", req) ?? new Response("Download not found or expired.", { status: 404 });
     }
+
+    // Apps for the iPhone: the unguessable id is the credential, as iOS's installer can't send a token (see builds.ts).
+    if (url.pathname.startsWith("/builds/")) return handleBuild(req, url, server);
 
     // The agent's side of an SSH session: the unguessable session id is the credential (see ssh.ts).
     if (url.pathname.startsWith("/ssh/")) return ssh.fetch(req, url, server as Server<SshSocketData>, publicOrigin(req, url));
@@ -203,6 +236,29 @@ const server = Bun.serve<DeviceSocketData & SshSocketData & { proxyDevice?: stri
         const deviceId = typeof body?.deviceId === "string" ? body.deviceId : "";
         if (!deviceId) return Response.json({ error: "deviceId is required" }, { status: 400 });
         return Response.json({ ok: true, deleted: history.deleteDevice(deviceId) });
+      }
+
+      // The builds listed in the app (Settings → App Builds), and deleting one there.
+      case "/api/device/builds": {
+        const deviceId = url.searchParams.get("deviceId") ?? "";
+        const id = url.searchParams.get("id");
+        if (req.method === "DELETE") {
+          const build = builds.get(id);
+          return Response.json({ ok: Boolean(build?.deviceId === deviceId && builds.remove(build.id)) });
+        }
+        const listed = builds.list(deviceId).map((build) => ({
+          id: build.id,
+          name: build.name,
+          bundleId: build.bundleId,
+          version: build.version,
+          build: build.build,
+          size: build.size,
+          notes: build.notes,
+          sentAt: new Date(build.uploadedAt!).toISOString(),
+          hasIcon: build.hasIcon,
+          state: builds.state(build),
+        }));
+        return Response.json({ builds: listed });
       }
 
       case "/api/device/pending": {

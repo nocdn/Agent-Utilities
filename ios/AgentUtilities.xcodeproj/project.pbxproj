@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		00D7C1ECABF80C4A2FD5E114 /* install.png in Resources */ = {isa = PBXBuildFile; fileRef = D338DA3498A0319BD4677DAE /* install.png */; };
 		01B976342B0AE5B90A8AB94C /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F1E6D9B2CDA41D96D3E389 /* AppSettings.swift */; };
 		070C63DC00624D12248104E2 /* reminder.png in Resources */ = {isa = PBXBuildFile; fileRef = DA98291D0FAB5C48AE286561 /* reminder.png */; };
 		0E85128B856333516B76D0B4 /* HealthCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BFFE6E15E1DD4E02DA08EFE /* HealthCatalog.swift */; };
@@ -25,6 +26,7 @@
 		5E33CB208820BDD7CF87CC56 /* download.png in Resources */ = {isa = PBXBuildFile; fileRef = E1A4C2B0179C4E79F24683A2 /* download.png */; };
 		607F81F5D7ED48397E6F4A68 /* CommunicationStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00161BA7268BBFD6D50F3CB4 /* CommunicationStyle.swift */; };
 		60DB7225EAD9F437CDED211F /* HealthReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE86F0A469A49FE12DF0F92E /* HealthReader.swift */; };
+		65908C4E8A1FBDB92BF02723 /* AppInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F91E04A7404586A638810F /* AppInstaller.swift */; };
 		6AFE96AEAD8F3DD6E6F60E44 /* battery.png in Resources */ = {isa = PBXBuildFile; fileRef = E668829E63C41220A2663BB6 /* battery.png */; };
 		6C9F22ACAF2A55D7B4A63968 /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3235468ED4AC307D489D954C /* NotificationService.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		6ECE078625D8E8FEDD830C3E /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 13EC0F5C656D4D46E19AB5D7 /* UserNotificationsUI.framework */; };
@@ -34,6 +36,7 @@
 		77805FEBF62E6C9C5B21EBAF /* PlaceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A1A5A808D96B6B341758FF /* PlaceEditor.swift */; };
 		7A59149E0337D75E62D1C791 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A39D70768C49EFB972E755 /* ContentView.swift */; };
 		827F8EA3E45F2D5521A16425 /* health.png in Resources */ = {isa = PBXBuildFile; fileRef = 3AAE21662AE6F99DF7D87427 /* health.png */; };
+		84536069C92484B327CDBF86 /* install.png in Resources */ = {isa = PBXBuildFile; fileRef = D338DA3498A0319BD4677DAE /* install.png */; };
 		8AFF7708E8109B49B6058799 /* DeviceAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */; };
 		8E5CB527A808738708842099 /* HealthAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01835F98C7106F70DD487A26 /* HealthAccess.swift */; };
 		8EF30C84031857AFC6BF5946 /* DiagnosticsLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */; };
@@ -126,9 +129,11 @@
 		A7BD77215F529CF21E014BF7 /* HealthSleep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSleep.swift; sourceTree = "<group>"; };
 		BD9832BB230DCEA068EF3165 /* AgentUtilities.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AgentUtilities.entitlements; sourceTree = "<group>"; };
 		C0F0D5C7A344C553ABC05DC5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		C0F91E04A7404586A638810F /* AppInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppInstaller.swift; sourceTree = "<group>"; };
 		CB1597B1FEDAFAEBCF808416 /* NotificationContent.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationContent.entitlements; sourceTree = "<group>"; };
 		D16DCED9D067DFE7A3666691 /* DeviceAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceAPI.swift; sourceTree = "<group>"; };
 		D20EB7454C6AEB59EA8A3414 /* DiagnosticsLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsLog.swift; sourceTree = "<group>"; };
+		D338DA3498A0319BD4677DAE /* install.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = install.png; sourceTree = "<group>"; };
 		D5A39D70768C49EFB972E755 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		D7AAFB76DDC5D4E132074360 /* location.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = location.png; sourceTree = "<group>"; };
 		DA9530E1900E0C861CC79378 /* AgentUtilities.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentUtilities.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -195,6 +200,7 @@
 				1331D233D25B2897638EF23C /* AgentMessageView.swift */,
 				BD9832BB230DCEA068EF3165 /* AgentUtilities.entitlements */,
 				63FDAC9785F91D8DD5B069F2 /* AgentUtilitiesApp.swift */,
+				C0F91E04A7404586A638810F /* AppInstaller.swift */,
 				9A3BBF7D7B83CFFED5F64425 /* Assets.xcassets */,
 				D5A39D70768C49EFB972E755 /* ContentView.swift */,
 				61DAD243F12931FC61D37C6B /* Info.plist */,
@@ -245,6 +251,7 @@
 				E3D6A6CD2D4763EDDE88B4E2 /* HealthRecords.swift */,
 				A7BD77215F529CF21E014BF7 /* HealthSleep.swift */,
 				A4DB9710F12D9B6F2FC77E46 /* HealthWorkouts.swift */,
+				D338DA3498A0319BD4677DAE /* install.png */,
 				D7AAFB76DDC5D4E132074360 /* location.png */,
 				EAF24037A67BE97C10EAFA8C /* NotificationPrompt.swift */,
 				DA98291D0FAB5C48AE286561 /* reminder.png */,
@@ -365,6 +372,7 @@
 				C94A2B57D368542C7E8AD711 /* bell.png in Resources */,
 				5BBAD3B20E1F51EE13AA5F55 /* download.png in Resources */,
 				E882A01507EDE9AB9EB95743 /* health.png in Resources */,
+				84536069C92484B327CDBF86 /* install.png in Resources */,
 				22384B32D8ADC3850C25095A /* location.png in Resources */,
 				070C63DC00624D12248104E2 /* reminder.png in Resources */,
 			);
@@ -379,6 +387,7 @@
 				E8F405B4528A1ECE777C6480 /* bell.png in Resources */,
 				5E33CB208820BDD7CF87CC56 /* download.png in Resources */,
 				827F8EA3E45F2D5521A16425 /* health.png in Resources */,
+				00D7C1ECABF80C4A2FD5E114 /* install.png in Resources */,
 				15943E5425C8CA09F9316641 /* location.png in Resources */,
 				33DB5C2ECFBFC2960B548789 /* reminder.png in Resources */,
 			);
@@ -426,6 +435,7 @@
 				E97948331029C397C91D9761 /* AgentConnection.swift in Sources */,
 				E1FE3A1522BDB716452D814A /* AgentMessageView.swift in Sources */,
 				4FC2DD4EA5ACB7511CDF5285 /* AgentUtilitiesApp.swift in Sources */,
+				65908C4E8A1FBDB92BF02723 /* AppInstaller.swift in Sources */,
 				01B976342B0AE5B90A8AB94C /* AppSettings.swift in Sources */,
 				F556699D1B11572AC7259D11 /* CommandExecutor.swift in Sources */,
 				B19A50B13BE2C38736805200 /* CommunicationStyle.swift in Sources */,

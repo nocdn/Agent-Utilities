@@ -2,12 +2,12 @@ import Intents
 import UserNotifications
 
 /// Turns a notification into an iOS communication notification: a round avatar (a purple bell for agent messages,
-/// a green pin for location and places, an orange list for reminders, a grey battery, a pink heart for health, a blue cloud for downloads) on the left with the
-/// app icon as a small badge, like a message from a person in Signal or Messages.
+/// a green pin for location and places, an orange list for reminders, a grey battery, a pink heart for health, a blue cloud for downloads,
+/// a yellow arrow for apps to install) on the left with the app icon as a small badge, like a message from a person in Signal or Messages.
 enum CommunicationStyle {
     /// Avatars are bundled in both the application and its notification extension.
     enum Avatar: String {
-        case bell, download, location, reminder, battery, health
+        case bell, download, location, reminder, battery, health, install
 
         /// Keeps senders with different avatars apart, so iOS never reuses one's image for another.
         var senderPrefix: String { self == .bell ? "agent" : rawValue }

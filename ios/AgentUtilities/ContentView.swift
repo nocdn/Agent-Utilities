@@ -284,6 +284,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        AppBuildsView()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("App Builds")
+                            Text("Install the apps your agents built for this iPhone, or go back to an earlier build.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(AppSettings.isServerConfigured == false)
+                }
+
+                Section {
                     Toggle(isOn: $mediaProxyEnabled) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Allow this iPhone as a download proxy")

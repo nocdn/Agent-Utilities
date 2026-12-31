@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240">
+  <!-- Arrow from CodeX Icons by CodeX - https://github.com/davidabou/icons/blob/master/LICENSE -->
+  <rect width="240" height="240" fill="#FFF1B8"/>
+  <!-- The head weighs more than the shaft, so the arrow sits 4 px above the exact middle to look centred. -->
+  <path transform="translate(24 44) scale(8)" fill="none" stroke="#C48A00" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M12 5v8m0 0L8.667 9.667M12 13l3.333-3.333"/>
+</svg>

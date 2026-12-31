@@ -144,6 +144,8 @@ export interface AgentNotification {
   thread?: string;
   /** Name shown as the sender (defaults to the title). */
   sender?: string;
+  /** An app build ready to install. `native`: the app opens iOS's install prompt itself; otherwise `url` has the page. */
+  build?: { id: string; bundleId: string; native: boolean };
 }
 
 export type LocationOutcome =
@@ -193,6 +195,9 @@ interface PersistedState {
 }
 
 const PENDING_RETENTION_MS = 10 * 60 * 1000;
+
+/** Apple allows 64 bytes: long bundle ids keep their end, which tells apps apart. */
+const collapseBuild = (bundleId: string) => `build-${bundleId.slice(-58)}`;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -981,7 +986,9 @@ export class DeviceHub {
             "thread-id": notification.thread ?? "agent-messages",
             "relevance-score": level === "time_sensitive" ? 1 : 0.5,
           },
-          kind: notification.mediaJobId ? "media_proxy" : isPrompt ? "agent_prompt" : "agent_message",
+          kind: notification.mediaJobId ? "media_proxy" : notification.build?.native ? "app_install" : isPrompt ? "agent_prompt" : "agent_message",
+          build_id: notification.build?.native ? notification.build.id : undefined,
+          bundle_id: notification.build?.native ? notification.build.bundleId : undefined,
           media_job_id: notification.mediaJobId,
           prompt_id: isPrompt ? notification.promptId : undefined,
           options: compactOptions,
@@ -1017,13 +1024,16 @@ export class DeviceHub {
       ? 2 * 60 * 60
       : isPrompt && notification.expiresAt
         ? Math.max(60, Math.min(7 * 24 * 60 * 60, Math.ceil((notification.expiresAt - Date.now()) / 1000)))
-        : 24 * 60 * 60;
+        : notification.build
+          ? 3 * 24 * 60 * 60
+          : 24 * 60 * 60;
 
     const result = await this.apns.send(device.push.token, device.push.environment, payload, {
       pushType: "alert",
       priority: level === "passive" ? 5 : 10,
       ttlSeconds,
-      collapseId: isPrompt ? `prompt-${notification.promptId}`.slice(0, 64) : undefined,
+      // A newer build of an app takes the place of the older one's notification.
+      collapseId: isPrompt ? `prompt-${notification.promptId}`.slice(0, 64) : notification.build ? collapseBuild(notification.build.bundleId) : undefined,
     });
     log(`notification to ${device.name}: ${result.ok ? "delivered to APNs" : `failed (${result.status} ${result.reason ?? ""})`}`);
     this.handleFailedPush(device, result);

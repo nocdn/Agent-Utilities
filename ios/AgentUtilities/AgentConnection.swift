@@ -302,7 +302,8 @@ final class AgentConnection: NSObject, ObservableObject {
                 "timeZone": TimeZone.current.identifier,
             ],
             "battery": DeviceInfo.battery,
-            "capabilities": CommandExecutor.commands.sorted(),
+            // install_app: notifications about app builds open iOS's install prompt (AppInstaller).
+            "capabilities": CommandExecutor.commands.union(["install_app"]).sorted(),
             "permissions": [
                 "authorization": location.authorizationDescription,
                 "accuracy": location.accuracyDescription,

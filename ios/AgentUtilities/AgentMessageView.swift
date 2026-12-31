@@ -10,6 +10,8 @@ struct AgentMessage: Identifiable {
     let url: URL?
     let date: Date
     let prompt: NotificationPromptPayload?
+    /// The app build this message is about, with a button to install it.
+    let buildID: String?
 
     init(
         id: String,
@@ -18,7 +20,8 @@ struct AgentMessage: Identifiable {
         body: String,
         url: URL? = nil,
         date: Date = Date(),
-        prompt: NotificationPromptPayload? = nil
+        prompt: NotificationPromptPayload? = nil,
+        buildID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -27,12 +30,13 @@ struct AgentMessage: Identifiable {
         self.url = url
         self.date = date
         self.prompt = prompt
+        self.buildID = buildID
     }
 
     init?(_ notification: UNNotification) {
         let content = notification.request.content
         let kind = content.userInfo["kind"] as? String
-        guard kind == "agent_message" || kind == "agent_prompt" else { return nil }
+        guard kind == "agent_message" || kind == "agent_prompt" || kind == "app_install" else { return nil }
         id = notification.request.identifier
         // Communication notifications replace the title with the sender name, so prefer the original fields.
         title = (content.userInfo["sender"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? content.title
@@ -41,6 +45,7 @@ struct AgentMessage: Identifiable {
         url = (content.userInfo["url"] as? String).flatMap(URL.init(string:))
         date = notification.date
         prompt = kind == "agent_prompt" ? NotificationPromptPayload(userInfo: content.userInfo) : nil
+        buildID = kind == "app_install" ? content.userInfo["build_id"] as? String : nil
     }
 }
 
@@ -71,10 +76,12 @@ struct AgentMessageView: View {
                     Text(message.subtitle)
                         .font(.headline)
                 }
-                Text(message.body)
-                    .font(.system(size: bodySize))
-                    .textSelection(.enabled)
-                    .padding(.bottom, 4)
+                if message.body.isEmpty == false {
+                    Text(message.body)
+                        .font(.system(size: bodySize))
+                        .textSelection(.enabled)
+                        .padding(.bottom, 4)
+                }
                 if let url = message.url {
                     Link(url.absoluteString, destination: url)
                 }
@@ -82,6 +89,10 @@ struct AgentMessageView: View {
                     .padding(.top, 2)
                 if let prompt = message.prompt {
                     promptSection(prompt)
+                        .padding(.top, 10)
+                }
+                if let buildID = message.buildID {
+                    InstallStatus(id: buildID)
                         .padding(.top, 10)
                 }
             }

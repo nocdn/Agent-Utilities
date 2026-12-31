@@ -38,7 +38,9 @@ const DESCRIPTION =
   "saved place (\"when I get to Chelmsford station\"), look it up with find_location first, and if more than one result " +
   "could be what the user means, ask them to choose before creating the trigger. Battery triggers: to act when the " +
   "iPhone's battery gets low (\"when my battery gets to 15%, text my brother\"), call create_battery_trigger and " +
-  "subscribe to trigger.fired in the same way. To work on the Mac from your own computer (shell commands, " +
+  "subscribe to trigger.fired in the same way. To put an iPhone app you built on the phone when the Mac can't reach it " +
+  "(the user is out or on another network), call install_app and run the command it returns; the user installs it from a " +
+  "notification. To work on the Mac from your own computer (shell commands, " +
   "scripts, git, builds, copying files), open_ssh_session gives a temporary ssh connection; the mac-ssh skill explains " +
   "how. Browser fallback: for web " +
   "tasks, prefer your own built-in browser. If a website blocks it (a bot check or CAPTCHA you can't " +

@@ -29,6 +29,8 @@ export interface Config {
   historyRetentionDays: number;
   /** Optional preferred Mac name or id when multiple Macs are online and `device` is omitted or ambiguous. */
   defaultMac?: string;
+  /** UDIDs of the owner's iPhone: apps sent to it (install_app) have to be signed for one of them. Empty: not checked. */
+  iphoneUdids?: string[];
   /** Where fired place triggers go (the Executor app's webhook), and the event name agents subscribe to. */
   events: EventsConfig;
 }
@@ -83,6 +85,7 @@ export function loadConfig(): Config {
     userResponseMs: Math.min(Math.max(Number(env("USER_RESPONSE_SECONDS") ?? 30), 10), 110) * 1000,
     historyRetentionDays: Math.max(Math.round(Number(env("LOCATION_HISTORY_DAYS") ?? 365)) || 0, 0),
     defaultMac: env("DEFAULT_MAC"),
+    iphoneUdids: (env("IPHONE_UDIDS") ?? "").split(/[\s,]+/).filter(Boolean),
     events: {
       webhookUrl: env("EVENTS_WEBHOOK_URL"),
       webhookSecret: env("EVENTS_WEBHOOK_SECRET"),

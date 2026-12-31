@@ -170,7 +170,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // With the app already open there's nothing to tap first: go straight to iOS's install prompt.
+        if await openInstall(notification) { return [.list] }
+        return [.banner, .list, .sound]
     }
 
     @MainActor
@@ -180,6 +182,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "agent_message":
             // Show the full message in a sheet (with its link, if the agent attached one).
             AgentMessageCenter.shared.message = AgentMessage(response.notification)
+        case "app_install":
+            openInstall(response.notification)
         case "agent_prompt":
             guard let prompt = NotificationPromptPayload(userInfo: userInfo) else {
                 AgentMessageCenter.shared.message = AgentMessage(response.notification)
@@ -207,5 +211,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         default:
             break
         }
+    }
+
+    /// Shows a build's sheet with iOS's install prompt over it. False if the notification isn't about a build.
+    @MainActor
+    @discardableResult
+    private func openInstall(_ notification: UNNotification) -> Bool {
+        guard notification.request.content.userInfo["kind"] as? String == "app_install",
+              let message = AgentMessage(notification), let id = message.buildID else { return false }
+        AgentMessageCenter.shared.message = message
+        Task { await AppInstaller.shared.install(id) }
+        return true
     }
 }

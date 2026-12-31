@@ -1,5 +1,22 @@
 import Foundation
 
+/// An app an agent built for this iPhone, kept on the server so it can be installed over the air.
+struct AppBuild: Decodable, Identifiable, Equatable {
+    let id: String
+    let name: String
+    let bundleId: String
+    let version: String
+    let build: String
+    let size: Int
+    let notes: String?
+    let sentAt: Date
+    let hasIcon: Bool?
+    /// waiting_for_user | opened | installing | interrupted
+    let state: String
+
+    var versionLabel: String { version == build ? version : "\(version) (\(build))" }
+}
+
 /// The HTTP half of the device protocol. Used by the app when it has no socket and by the notification
 /// service extension, which never has one.
 enum DeviceAPI {
@@ -97,6 +114,36 @@ enum DeviceAPI {
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let deleted = json["deleted"] as? [String: Any] else { throw URLError(.badServerResponse) }
         return (deleted["points"] as? Int ?? 0, deleted["visits"] as? Int ?? 0)
+    }
+
+    /// Apps agents sent for this iPhone, newest first.
+    static func builds(timeout: TimeInterval = 15) async throws -> [AppBuild] {
+        guard let url = buildsURL() else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            return try Date(text, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        return try decoder.decode([String: [AppBuild]].self, from: data)["builds"] ?? []
+    }
+
+    static func deleteBuild(_ id: String) async {
+        guard let url = buildsURL(id: id) else { return }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(AppSettings.authToken)", forHTTPHeaderField: "Authorization")
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
+    private static func buildsURL(id: String? = nil) -> URL? {
+        guard let base = AppSettings.serverURL, AppSettings.authToken.isEmpty == false else { return nil }
+        var query = [URLQueryItem(name: "deviceId", value: AppSettings.deviceID)]
+        if let id { query.append(URLQueryItem(name: "id", value: id)) }
+        return base.appending(path: "api/device/builds").appending(queryItems: query)
     }
 
     /// Requests the server is still waiting on for this device (location requests and commands).

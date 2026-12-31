@@ -7,12 +7,13 @@ import UserNotifications
 ///   background push). The extension runs the command itself, reports the result to the server and turns the
 ///   notification into a short receipt ("Reminder added · “Buy milk”"). If it needs a permission only the app
 ///   can ask for, the notification asks the owner to tap it instead. Reminders carry the orange list avatar.
+/// - `app_install`: an app an agent built is ready to install, with the yellow avatar; tapping it opens iOS's prompt.
 /// - `location_request`: shown as sent, with the green location avatar; locations come from the app.
 /// - `location_read`: an agent read a location the server already had (Settings → Location access); same avatar.
 /// - `battery_read`: the same for the battery level (Settings → Battery checks), with the grey battery avatar.
 final class NotificationService: UNNotificationServiceExtension {
     /// Threads of the server's own trigger notifications (an arrival, or a low battery, the assistant couldn't be told about).
-    private static let triggerAvatars: [String: CommunicationStyle.Avatar] = ["place-triggers": .location, "battery-triggers": .battery]
+    private static let triggerAvatars: [String: CommunicationStyle.Avatar] = ["place-triggers": .location, "battery-triggers": .battery, "app-installs": .install]
 
     private let lock = NSLock()
     private var contentHandler: ((UNNotificationContent) -> Void)?
@@ -74,6 +75,10 @@ final class NotificationService: UNNotificationServiceExtension {
         case "media_proxy":
             DiagnosticsLog.log("download proxy invitation")
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .download)
+
+        case "app_install":
+            DiagnosticsLog.log("app install \((info["build_id"] as? String)?.prefix(6) ?? "-")")
+            return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .install)
 
         case "location_request", "location_read":
             return await CommunicationStyle.apply(to: original, sender: original.title, avatar: .location)

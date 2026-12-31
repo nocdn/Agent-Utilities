@@ -62,6 +62,8 @@ Requests are refused when *Share location with agents* is off or iOS location ac
 | `query_health_data` | Any of about 200 Health data types over any period, as single readings or grouped from per minute to per year (`bucket`), optionally from one `source`. |
 | `list_health_data` | Which types have data, with units, first and latest dates and the latest value. |
 | `get_health_profile` | Age, sex, height, weight, blood type, resting heart rate, VO2 max, activity goals, heart rate zones and medications. |
+| `install_app` | Installs an iPhone app an agent built when the phone isn't with the Mac, on any network. Takes optional `notes` (what changed) and returns a `send_command` to run with the path of the signed `.app`, `.ipa` or `.xcarchive`. See [Installing apps over the air](#installing-apps-over-the-air). |
+| `get_app_install` | How far an install got: `awaiting_upload`, `waiting_for_user`, `opened`, `installing` or `interrupted` (`wait_seconds` 0–20 waits for a change). Without an `install_id`, the builds the phone can still install. |
 | `open_ssh_session` | A temporary SSH connection to the Mac (`minutes`, 5–480, default 60; pass `session_id` to extend one), so an agent runs commands from its own cloud computer with a normal `ssh`. Returns a one-line `setup` command and the `ssh` command to use. Dangerous commands are blocked on the Mac (see [SSH sessions](#ssh-sessions)). |
 | `close_ssh_session` | Ends a session: its connections close, what it started stops and its key stops working. |
 | `get_device_status` | Battery, Low Power Mode, thermal state, network, storage, local time and time zone, and every feature's permission. |
@@ -73,6 +75,20 @@ Reminders, contacts, motion and status tools are *commands*. They travel like lo
 When a command needs an iOS permission that hasn't been granted yet, it can't ask from the background. The owner gets *“An agent wants to add the reminder “Buy milk”. Tap to allow Reminders access.”*, the call waits (`awaiting_user`), and tapping opens the app, shows the iOS prompt and finishes the command. Errors come back to the agent as `permission_needed`, `denied`, `feature_disabled`, `not_found`, `invalid` or `failed`, each with a readable message.
 
 None of these features use location services, so none of them can turn on the location indicator. Location-based reminder alerts are monitored by iOS's Reminders service, not by this app.
+
+## Installing apps over the air
+
+`install_app` gets an app an agent built onto the iPhone when `xcrun devicectl` can't reach it. iOS turns off its developer install service away from Wi-Fi, so this uses iOS's over-the-air installs (`itms-services`), which only need the internet:
+
+1. The agent calls `install_app` and runs the `send_command`. The script checks the app's signature, zips it and uploads it to `/builds/<id>`.
+2. The server reads the build (`backend/src/ipa.ts`) and refuses one iOS wouldn't install, saying why: a simulator, unsigned or App Store build, an expired profile, a profile (the app's or an extension's) without the iPhone in it (`IPHONE_UDIDS`), or a newer minimum iOS than the phone has. The same command can be run again after a fix.
+3. The phone shows *"Rise is ready to install"* with the notes. Tapping it opens the app, which opens iOS's install prompt; the owner taps **Install**. If the app is already open, the prompt comes up by itself. A newer build of the same app replaces the older notification.
+
+iOS always asks: only a supervised iPhone installs without a tap. The build has to be signed for the iPhone (development or ad hoc), and development builds need Developer Mode on.
+
+The server follows an install by what iOS asks it for: the manifest (`opened`: the prompt is up), then the app itself (`installing`: the owner tapped Install). It can't see whether iOS finished, except for Agent Utilities itself, which reports its version. When Agent Utilities updates itself it goes to the Home Screen after the prompt, since iOS doesn't replace an app that's on screen.
+
+The newest 5 builds of each app are kept (10 GB in all), until their provisioning profile expires. **Settings → App Builds** lists them, to install one that was missed or an earlier one; swipe to delete. A build's id is 128 random bits and the only credential for its files, as iOS's installer can't send a token; `/builds/<id>` is also a page with an Install button, which phones with an older Agent Utilities get as a link.
 
 ## Location history
 
@@ -171,6 +187,7 @@ bun run dev    # watches for changes; listens on :8787
 | `USER_RESPONSE_SECONDS` | `30` | Minimum time to keep waiting once the owner is asked to tap a notification (10–110). |
 | `LOCATION_HISTORY_DAYS` | `365` | How long location history is kept; `0` keeps it forever. Older points and visits are pruned every 6 hours. |
 | `EVENTS_WEBHOOK_URL` / `EVENTS_WEBHOOK_SECRET` | none | Where fired triggers are sent (the Executor app's webhook Callback URL) and its Signing secret. Without them, `create_place_trigger` and `create_battery_trigger` are unavailable. |
+| `IPHONE_UDIDS` | none | UDIDs (comma-separated) of the iPhone that `install_app` installs on. A build signed for none of them is refused before the owner is notified. Empty: not checked. |
 | `EVENTS_NAME` | `agent-utilities.trigger.fired` | The event name agents are told to subscribe to (Executor shows it as `<app slug>.trigger.fired`). |
 
 Put the server behind HTTPS (for example a reverse proxy or Tailscale) when hosting it publicly. The app accepts plain `http://` too, so a LAN address works for development.
@@ -242,7 +259,9 @@ xcrun devicectl device copy from --device <udid> --domain-type appGroupDataConta
 
 ### Installing without the Mac
 
-`ios/ota/publish.sh` builds the app and puts it on a web page, where Safari on the iPhone installs it over the air:
+Once the app is on the phone, update it like any other app: build it for `generic/platform=iOS` and send it with [`install_app`](#installing-apps-over-the-air).
+
+For a phone that doesn't have the app yet, `ios/ota/publish.sh` builds it and puts it on a web page, where Safari on the iPhone installs it over the air:
 
 ```sh
 zsh ios/ota/publish.sh "What changed" "Something else that changed"
@@ -267,7 +286,8 @@ The app speaks JSON messages over `GET /device/ws` (WebSocket). When it has no s
 - Server → app: `welcome` (with any pending requests), `location_request`, `command` (`command`, `params`).
 - A Mac's `hello` can also declare `toolsets`: `[{prefix, source, version, instructions, tools: [{name, description, inputSchema, outputSchema?}]}]`. The server lists each tool as `prefix + name` with an added `device` property, adds the toolset's instructions (tool names in backticks get the prefix) to the MCP instructions, and routes calls to a device whose `capabilities` include the prefixed name. Results pass through as MCP content, images included. A hello without the field keeps the previous toolsets; an empty list removes them.
 - `POST /device/files?name=…` (device token, raw body up to 1 GB) stores a file and answers `{url, path, size, mimeType, expiresAt}`; `GET /files/<id>/<name>` serves it for 24 hours to anyone with the link (images, video, PDF and plain text inline, everything else as a download, always sandboxed). At most 4 GB are kept; the oldest go first.
-- Pushes carry the same request (`kind: location_request | command`, or `agent_message` for `send_notification`). Oversized parameters are left out (`fetch: true`) and fetched from the pending list.
+- Pushes carry the same request (`kind: location_request | command`, `agent_message` for `send_notification`, or `app_install` with `build_id` and `bundle_id` for `install_app`). Oversized parameters are left out (`fetch: true`) and fetched from the pending list.
+- `PUT /builds/<id>` takes the build an `install_app` call reserved (within 4 hours, up to 1 GB); `GET /builds/<id>/manifest.plist`, `/app.ipa` (with ranges, so downloads resume) and `/icon.png` serve it. `GET /api/device/builds?deviceId=…` lists a phone's builds and `DELETE …&id=…` removes one.
 - `GET /api/device/pending?deviceId=…` lists requests that are still waiting, so a freshly opened or woken app can answer them.
 - `POST /api/device/messages` also takes an array of messages (the queued history) and answers each one; `POST /api/device/history/delete` (`{deviceId}`) deletes a device's location history.
 
